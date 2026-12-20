@@ -4,7 +4,10 @@
 //   GET /api/arxiv/<id>.pdf          PDF for an arXiv id (fixtures, then disk cache, then arxiv.org)
 //   GET /api/resolve/title?q=<title>[&year=<cited year>]
 //                                    {arxivId, title} | {arxivId: null}  via the arXiv search API
-//   GET /api/resolve/doi?doi=<doi>   {arxivId, title} | {arxivId: null}  via Semantic Scholar
+//   GET /api/resolve/doi?doi=<doi>   {arxivId, title} | {arxivId: null}  via INSPIRE-HEP, then Semantic Scholar
+//   GET /api/resolve/journal?j=<INSPIRE journal>&v=<volume>&p=<page>[&y=<year>][&b=<bibcode>,…]
+//                                    {arxivId, title} | {arxivId: null}  via INSPIRE-HEP, then the
+//                                    NASA ADS link gateway for the candidate bibcodes (no token needed)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -93,8 +96,58 @@ export function createApi(root: string) {
     });
   }
 
+  // INSPIRE allows 15 requests per 5 seconds; stay well below.
+  let inspireChain: Promise<unknown> = Promise.resolve();
+  function inspireSearch(query: string): Promise<InspireHit[]> {
+    const url = `https://inspirehep.net/api/literature?size=5&fields=arxiv_eprints,titles,publication_info&q=${encodeURIComponent(query)}`;
+    const run = inspireChain.then(() => fetch(url, { headers: { "User-Agent": USER_AGENT, Accept: "application/json" } }));
+    inspireChain = run.catch(() => undefined).then(() => new Promise((r) => setTimeout(r, 400)));
+    return run.then(async (res) => {
+      if (!res.ok) throw new HttpError(502, `INSPIRE answered ${res.status}`);
+      const data = (await res.json()) as { hits: { hits: { metadata: InspireHit }[] } };
+      return data.hits.hits.map((h) => h.metadata);
+    });
+  }
+  const fromInspire = (hit: InspireHit | undefined) =>
+    hit?.arxiv_eprints?.[0] ? { arxivId: hit.arxiv_eprints[0].value, title: hit.titles?.[0]?.title } : null;
+
+  // The ADS link gateway redirects a bibcode to its arXiv page, if it has one.
+  let adsChain: Promise<unknown> = Promise.resolve();
+  function adsEprint(bibcode: string): Promise<string | null> {
+    const url = `https://ui.adsabs.harvard.edu/link_gateway/${encodeURIComponent(bibcode)}/EPRINT_HTML`;
+    const run = adsChain.then(() => fetch(url, { redirect: "manual", headers: { "User-Agent": USER_AGENT } }));
+    adsChain = run.catch(() => undefined).then(() => new Promise((r) => setTimeout(r, 300)));
+    return run.then((res) => {
+      const location = res.headers.get("location") ?? "";
+      if (res.status >= 300 && res.status < 400) return /arxiv\.org\/abs\/(.+?)(?:v\d+)?$/.exec(location)?.[1] ?? null;
+      if (res.status === 404) return null;
+      throw new HttpError(502, `ADS answered ${res.status}`);
+    });
+  }
+
+  function resolveJournal(journal: string, volume: string, page: string, year: number | null, bibcodes: string[]) {
+    return cached(`journal:${journal},${volume},${page},${year ?? ""},${bibcodes.join(",")}`, async () => {
+      // JCAP and JHEP number volumes by month, so the year tells them apart.
+      const byYear = year && /^(JCAP|JHEP)$/.test(journal) ? ` and jy ${year}` : "";
+      const hits = await inspireSearch(`j ${journal},${volume},${page}${byYear}`);
+      // Several hits: prefer the one published in the cited year.
+      const hit =
+        hits.length > 1 && year ? (hits.find((h) => h.publication_info?.some((p) => p.year === year)) ?? hits[0]) : hits[0];
+      const found = fromInspire(hit);
+      if (found) return found;
+      // INSPIRE holds less of astronomy than ADS does.
+      for (const bibcode of bibcodes.slice(0, 3)) {
+        const arxivId = await adsEprint(bibcode);
+        if (arxivId) return { arxivId, bibcode };
+      }
+      return { arxivId: null };
+    });
+  }
+
   function resolveDoi(doi: string) {
     return cached(`doi:${doi.toLowerCase()}`, async () => {
+      const inspire = fromInspire((await inspireSearch(`doi ${doi}`))[0]);
+      if (inspire) return inspire;
       const res = await fetch(
         `https://api.semanticscholar.org/graph/v1/paper/DOI:${encodeURIComponent(doi)}?fields=title,externalIds`,
         { headers: { "User-Agent": USER_AGENT } },
@@ -124,6 +177,13 @@ export function createApi(root: string) {
         return json(res, await resolveTitle(url.searchParams.get("q") ?? "", year));
       }
       if (url.pathname === "/api/resolve/doi") return json(res, await resolveDoi(url.searchParams.get("doi") ?? ""));
+      if (url.pathname === "/api/resolve/journal") {
+        const q = url.searchParams;
+        const [journal, volume, page] = [q.get("j"), q.get("v"), q.get("p")];
+        if (!journal || !volume || !page) throw new HttpError(400, "j, v and p are required");
+        const bibcodes = (q.get("b") ?? "").split(",").filter((b) => /^\d{4}.{14}[A-Z]$/.test(b));
+        return json(res, await resolveJournal(journal, volume, page, Number(q.get("y")) || null, bibcodes));
+      }
       next();
     } catch (err) {
       const status = err instanceof HttpError ? err.status : 502;
@@ -131,6 +191,12 @@ export function createApi(root: string) {
       json(res, { error: (err instanceof Error ? err.message : String(err)) + cause }, status);
     }
   };
+}
+
+interface InspireHit {
+  arxiv_eprints?: { value: string }[];
+  titles?: { title: string }[];
+  publication_info?: { year?: number }[];
 }
 
 class HttpError extends Error {

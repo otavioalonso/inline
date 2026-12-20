@@ -1,11 +1,12 @@
 // Parses a paper's reference list from its text layout, and finds in-text
 // citations ("[3]", "[5-8]", "(Hebb, 1949)", "Mill (1983)") that point at it.
 //
-// The list starts after the last "References"-like heading and runs, in
-// reading order, across columns and pages until a heading that ends it.
+// The list starts after the last "References"-like heading (or, without one,
+// at the first entry) and runs, in reading order, across columns and pages
+// until something ends it.
 // Entries are split by their labels ("[12]", "12."), else by hanging indent,
 // else by the extra space between entries.
-import { isMarginLine, rectOf, type Line, type PageLayout } from "./layout";
+import { inMarginBand, isMarginLine, rectOf, type Line, type PageLayout } from "./layout";
 
 export interface RefEntry {
   index: number;
@@ -21,7 +22,10 @@ export interface RefEntry {
 export interface References {
   entries: RefEntry[];
   style: "bracket" | "number" | "hanging" | "spacing";
-  heading: Line;
+  /** The list's first line. */
+  start: Line;
+  /** The line that ended the list, and why. */
+  end?: { line: Line; reason: "heading" | "blank" | "larger font" };
 }
 
 export interface Citation {
@@ -37,41 +41,54 @@ const CAPS_HEADING = /^(?:[A-Z]|\d+)(?:\.\d+)*\.?\s+[\p{Lu}\d][\p{Lu}\d\s:,'’-
 const BRACKET_LABEL = /^\s*\[(\d{1,4})\]\s*/;
 const NUMBER_LABEL = /^\s*(\d{1,3})[.)]\s*(?=\S)/;
 
+/** Where a reference list starts: a line of a page's layout. */
+export interface ListStart {
+  pageIndex: number;
+  /** Index into that page's `lines`. */
+  index: number;
+}
+
 /**
- * Finds and parses the reference list. `layout(i)` gives page i's layout;
- * pages are read from the end of the document until the heading is found.
+ * Finds and parses the reference list. `layout(i)` gives page i's layout.
+ * The list starts after the last "References"-like heading; failing that
+ * (revtex prints none), at the last "[1]" followed by a "[2]"; failing that,
+ * where `fallbackStart` says (the first citation anchor, for linked PDFs).
  */
 export async function parseReferences(
   numPages: number,
   layout: (pageIndex: number) => Promise<PageLayout>,
+  fallbackStart?: () => Promise<ListStart | null>,
 ): Promise<References | null> {
-  let headingPage = -1;
-  let heading: Line | undefined;
-  for (let i = numPages - 1; i >= 0 && !heading; i--) {
-    const found = (await layout(i)).lines.filter((l) => HEADING.test(l.text.trim()));
-    if (found.length) {
-      heading = found[found.length - 1];
-      headingPage = i;
-    }
-  }
-  if (!heading) return null;
+  const start =
+    (await findHeading(numPages, layout)) ?? (await findFirstLabel(numPages, layout)) ?? (await fallbackStart?.()) ?? null;
+  if (!start) return null;
 
   // Lines of the list, in reading order, until something ends it.
   const lines: Line[] = [];
-  let ended = false;
-  for (let i = headingPage; i < numPages && !ended; i++) {
+  let end: References["end"];
+  for (let i = start.pageIndex; i < numPages && !end; i++) {
     const page = await layout(i);
-    const start = i === headingPage ? page.lines.indexOf(heading) + 1 : 0;
-    for (const line of page.lines.slice(start)) {
+    for (const line of page.lines.slice(i === start.pageIndex ? start.index : 0)) {
       const text = line.text.trim();
-      if (!text || isMarginLine(page, line) || /^\d{1,4}$/.test(text)) continue;
-      // A line in a larger font than the list so far is the next heading.
-      const big = lines.length >= 5 && line.size > median(lines.map((l) => l.size)) * 1.15 && text.length < 80;
-      // Entries never hold a blank of several lines: after one comes something else.
+      // A bare number is a page number only near the edge; elsewhere it can be
+      // the end of an entry ("…, MNRAS, 457," / "4340").
+      if (!text || isMarginLine(page, line) || (/^\d{1,4}$/.test(text) && inMarginBand(page, line))) continue;
       const prev = lines[lines.length - 1];
-      const blank = prev && prev.pageIndex === line.pageIndex && prev.col === line.col && prev.y - line.y > 3.5 * line.size;
-      if (END.test(text) || CAPS_HEADING.test(text) || blank || (big && !BRACKET_LABEL.test(text))) {
-        ended = true;
+      const reason =
+        END.test(text) || isCapsHeading(text)
+          ? "heading"
+          : // Entries never hold a blank of several lines: after one comes something else.
+            prev && sameColumn(prev, line) && prev.y - line.y > 3.5 * line.size
+            ? "blank"
+            : // A line in a larger font than the list so far is the next heading.
+              lines.length >= 5 &&
+                line.size > median(lines.map((l) => l.size)) * 1.15 &&
+                text.length < 80 &&
+                !BRACKET_LABEL.test(text)
+              ? "larger font"
+              : null;
+      if (reason) {
+        end = { line, reason };
         break;
       }
       lines.push(line);
@@ -80,8 +97,35 @@ export async function parseReferences(
   if (!lines.length) return null;
 
   const { groups, style } = split(lines);
-  const entries = groups.map((group, index) => makeEntry(group, index));
-  return { entries: entries.filter((e) => e.text.length > 10), style, heading };
+  const entries: RefEntry[] = [];
+  for (const group of groups) entries.push(makeEntry(group, entries.length, entries[entries.length - 1]));
+  return { entries: entries.filter((e) => e.text.length > 10), style, start: lines[0], end };
+}
+
+async function findHeading(numPages: number, layout: (i: number) => Promise<PageLayout>): Promise<ListStart | null> {
+  for (let i = numPages - 1; i >= 0; i--) {
+    const lines = (await layout(i)).lines;
+    for (let j = lines.length - 1; j >= 0; j--) {
+      const text = lines[j].text.trim();
+      // Small capitals come out letter-spaced: "R EFERENCES".
+      if (HEADING.test(text) || (text.length < 30 && HEADING.test(text.replace(/\s+/g, "")))) return { pageIndex: i, index: j + 1 };
+    }
+  }
+  return null;
+}
+
+/** The last "[1]" line that a "[2]" line follows closely. */
+async function findFirstLabel(numPages: number, layout: (i: number) => Promise<PageLayout>): Promise<ListStart | null> {
+  for (let i = numPages - 1; i >= 0; i--) {
+    const lines = (await layout(i)).lines;
+    const next = i + 1 < numPages ? (await layout(i + 1)).lines : [];
+    for (let j = lines.length - 1; j >= 0; j--) {
+      if (BRACKET_LABEL.exec(lines[j].text)?.[1] !== "1") continue;
+      const after = [...lines.slice(j + 1), ...next].slice(0, 20);
+      if (after.some((l) => BRACKET_LABEL.exec(l.text)?.[1] === "2")) return { pageIndex: i, index: j };
+    }
+  }
+  return null;
 }
 
 function split(lines: Line[]): { groups: Line[][]; style: References["style"] } {
@@ -98,11 +142,13 @@ function split(lines: Line[]): { groups: Line[][]; style: References["style"] } 
   // Hanging indent: entries start at the column's left edge, continuation
   // lines are indented. Measured per page column.
   const minX = new Map<string, number>();
-  const key = (l: Line) => `${l.pageIndex}:${l.col}`;
+  const key = (l: Line) => `${l.pageIndex}:${l.band}:${l.col}`;
   for (const l of lines) minX.set(key(l), Math.min(minX.get(key(l)) ?? Infinity, l.x0));
   const indented = (l: Line) => l.x0 > minX.get(key(l))! + 3;
-  const share = lines.filter(indented).length / lines.length;
-  if (share >= 0.15 && share <= 0.85) {
+  // Astronomy lists are mostly one-line entries, so few lines are indented.
+  const indentedCount = lines.filter(indented).length;
+  const share = indentedCount / lines.length;
+  if (indentedCount >= 2 && share >= 0.03 && share <= 0.85) {
     return { groups: splitWhere(lines, (l) => !indented(l)), style: "hanging" };
   }
 
@@ -110,7 +156,7 @@ function split(lines: Line[]): { groups: Line[][]; style: References["style"] } 
   const gaps: number[] = [];
   for (let i = 1; i < lines.length; i++) {
     const [a, b] = [lines[i - 1], lines[i]];
-    if (a.pageIndex === b.pageIndex && a.col === b.col && a.y - b.y > 0.6 * a.size && a.y - b.y < 3 * a.size) {
+    if (sameColumn(a, b) && a.y - b.y > 0.6 * a.size && a.y - b.y < 3 * a.size) {
       gaps.push(a.y - b.y);
     }
   }
@@ -121,7 +167,7 @@ function split(lines: Line[]): { groups: Line[][]; style: References["style"] } 
   return {
     groups: splitWhere(lines, (l, prev) => {
       if (!prev) return true;
-      if (prev.pageIndex !== l.pageIndex || prev.col !== l.col) {
+      if (!sameColumn(prev, l)) {
         // New column: a new entry only if the last one looked finished.
         return /[.)]$/.test(prev.text.trim()) && /^\p{Lu}/u.test(l.text.trim());
       }
@@ -159,12 +205,13 @@ function splitWhere(lines: Line[], starts: (line: Line, prev: Line | undefined) 
   return groups;
 }
 
-function makeEntry(lines: Line[], index: number): RefEntry {
+function makeEntry(lines: Line[], index: number, prev?: RefEntry): RefEntry {
   let text = joinText(lines.map((l) => l.text));
   const labelMatch = BRACKET_LABEL.exec(text) ?? NUMBER_LABEL.exec(text);
   const label = labelMatch?.[1];
   if (labelMatch) text = text.slice(labelMatch[0].length);
-  const surname = firstSurname(text);
+  // "—. 2021, MNRAS, 505, 3866": same authors as the entry before.
+  const surname = /^[—–-]{1,3}[.,]?\s/.test(text) || /^[—–]{2,}/.test(text) ? prev?.surname : firstSurname(text);
   const year = /\b((?:19|20)\d{2})([a-z])?\b/.exec(text);
   return {
     index,
@@ -185,6 +232,9 @@ const PARTICLES = String.raw`(?:(?:van|von|de|der|den|di|da|le|la|du)\s+)*`;
  */
 export function firstSurname(text: string): string | undefined {
   const t = text.trim();
+  // "Planck Collaboration, Aghanim, N., …" / "DESI Collaboration et al."
+  const collaboration = new RegExp(String.raw`^(?:The\s+)?(${WORD})\s+Collaboration\b`, "u").exec(t);
+  if (collaboration) return normalizeName(collaboration[1]);
   const patterns = [
     new RegExp(String.raw`^${PARTICLES}(${WORD}),`, "u"), // Surname, I.
     // Firstname [I.] Surname, ending where the name does ("Diederik P. Kingma and").
@@ -222,7 +272,8 @@ const NUMERIC = /\[(\s*\d{1,4}(?:\s*[,;–-]\s*\d{1,4})*\s*)\]/g;
 const NAME = String.raw`\p{Lu}[\p{L}'’´¨-]+`;
 const AUTHOR_YEAR = new RegExp(
   // "Hebb, 1949" / "Kingma and Ba (2015)" / "Parr, Pezzulo, & Friston, 2022" / "Friston et al., 2017"
-  String.raw`(${NAME})(?:\s+et\s+al\.?|(?:,\s+${NAME})*,?\s+(?:and|&)\s+${NAME})?,?\s+\(?((?:19|20)\d{2})([a-z]?)`,
+  // "Planck Collaboration VI 2020"
+  String.raw`(${NAME})(?:\s+Collaboration(?:\s+[IVXL]+\b)?)?(?:\s+et\s+al\.?|(?:,\s+${NAME})*,?\s+(?:and|&)\s+${NAME})?,?\s+\(?((?:19|20)\d{2})([a-z]?)`,
   "gu",
 );
 
@@ -243,15 +294,15 @@ export class CitationIndex {
 
   /** Citations on a page, outside the reference list itself. */
   scan(page: PageLayout): Citation[] {
-    const { heading } = this.refs;
+    const { start } = this.refs;
     const out: Citation[] = [];
     page.lines.forEach((line, i) => {
-      if (this.inReferenceList(line, heading)) return;
+      if (this.inReferenceList(line, start)) return;
       // Citations may wrap ("Kingma and Ba" / "(2015)"): matches are sought in
       // the line plus the start of the next one, and kept if they begin on
       // this line. The link covers the part on this line.
       const next = page.lines[i + 1];
-      const tail = next && next.col === line.col ? next.text.slice(0, 60) : "";
+      const tail = next && sameColumn(next, line) ? next.text.slice(0, 60) : "";
       const text = tail ? `${line.text} ${tail}` : line.text;
       if (this.byLabel.size) this.scanNumeric(line, text, out);
       if (this.byAuthorYear.size) this.scanAuthorYear(line, text, out);
@@ -259,9 +310,9 @@ export class CitationIndex {
     return out;
   }
 
-  private inReferenceList(line: Line, heading: Line) {
-    if (line.pageIndex !== heading.pageIndex) return line.pageIndex > heading.pageIndex;
-    return line.col > heading.col || (line.col === heading.col && line.y < heading.y);
+  private inReferenceList(line: Line, start: Line) {
+    if (line.pageIndex !== start.pageIndex) return line.pageIndex > start.pageIndex;
+    return line.order >= start.order;
   }
 
   private scanNumeric(line: Line, text: string, out: Citation[]) {
@@ -288,6 +339,19 @@ export class CitationIndex {
       out.push({ rect: rectOf(line, m.index!, Math.min(len, m.index! + m[0].length)), entry });
     }
   }
+}
+
+/** An all-capitals heading, mostly letters: not "L. 2017, MNRAS, 471, 987". */
+function isCapsHeading(text: string) {
+  if (!CAPS_HEADING.test(text)) return false;
+  const letters = text.replace(/[^\p{L}]/gu, "").length;
+  const digits = text.replace(/\D/g, "").length;
+  return letters >= 10 && digits <= 3;
+}
+
+/** Consecutive lines of one column of one band of one page. */
+function sameColumn(a: Line, b: Line) {
+  return a.pageIndex === b.pageIndex && a.band === b.band && a.col === b.col;
 }
 
 function median(values: number[]) {

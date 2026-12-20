@@ -49,9 +49,15 @@ without moving the citation's line off screen. Switching to another citation
 keeps the clicked citation still wherever the scroll position allows.
 
 **Reading the reference list** (`src/citations/layout.ts`, `references.ts`).
-Each page's text becomes lines in reading order, per column. The list starts
-after the last "References"-like heading and runs across columns and pages
-until something ends it: a heading such as "Appendix", an all-capitals or
+Each page's text becomes lines in reading order. A page is two-column when
+both halves carry text and the middle is a gutter: rarely crossed, crossed
+only in a block (a wide table or figure), or with many rows starting at the
+right column's margin. Full-width text and blank stretches across both
+columns split a page into bands, read top to bottom. The list starts after the
+last "References"-like heading (including letter-spaced small capitals);
+revtex prints none, so failing that it starts at the last "[1]" followed by a
+"[2]", or at the first line a citation link points to. It runs across columns
+and pages until something ends it: a heading such as "Appendix", an all-capitals or
 larger-font heading, or a blank of several lines. Running heads and page
 numbers are skipped. Entries are split by their labels ("[12]", "12."), else by
 hanging indent, else by the extra space between them. Each entry records its
@@ -74,10 +80,20 @@ first author's surname and year.
 
 **Resolving it to arXiv** (`src/citations/resolve.ts`), cheapest first:
 
-1. an arXiv id in the entry text (new and old style)
+1. an arXiv id in the entry text: new and old style, with or without an
+   "arXiv:" prefix (bare ids count when valid for their date)
 2. an arxiv.org link inside the entry
-3. a DOI, looked up on Semantic Scholar
-4. a title guessed from the entry, searched with the arXiv API
+3. a DOI, looked up on INSPIRE-HEP, then Semantic Scholar
+4. a journal reference (`src/citations/journal.ts`): "ApJ, 648, 956",
+   "Phys. Rev. D 112, 103514 (2025)", "JCAP 09 (2025) 057" and the like, in
+   about 45 astronomy and physics journals. Looked up with INSPIRE-HEP's
+   journal search; failing that, as NASA ADS bibcodes built from year,
+   journal, volume, page and first-author initial ("2022ApJ...934L...7R"),
+   which ADS's public link gateway maps to arXiv without a token.
+5. a title guessed from the entry, searched with the arXiv API
+
+Astronomy references (AAS, MNRAS, A&A) seldom carry a title or an arXiv id,
+so step 4 is what resolves most of them.
 
 Titles are guessed after stripping the author list in its usual forms
 ("Hu, B., …, and Liu, B.", "D. P. Kingma and J. Ba.", "Tononi G.", full names)
@@ -90,8 +106,27 @@ entries show the reference with Google Scholar and arXiv search links.
 
 ### Measured on real papers
 
-Every cited entry of twelve arXiv papers (December 2026). "How found" is
-links for hyperref PDFs, text for the others.
+**astro-ph.CO**, every cited entry looked up end to end (December 2026):
+
+| Paper | Style | Cited | Resolved to arXiv | Mostly via |
+| --- | --- | --- | --- | --- |
+| 2612.27103 (X-ray clusters, A&A) | author-year | 56 | 52 | journal |
+| 2612.26889 (cluster simulations, A&A) | author-year | 74 | 69 | journal |
+| 2612.26464 (Weyl potential, revtex) | [n] | 69 | 64 | id |
+| 2612.25803 (He reionization, revtex) | [n] | 54 | 51 | id |
+| 2612.25715 (velocity aberration, AAS) | author-year | 77 | 57 | DOI |
+| 2112.04510 (Riess et al. 2022, AAS) | author-year | 170 | 114 | journal |
+| astro-ph/0501171 (Eisenstein et al. 2005, no links) | author-year | 123 | 93 | journal |
+
+What remains is mostly not on arXiv: papers before 1992 (Leavitt 1912,
+Einstein 1916, Sunyaev & Zeldovich 1972), books, software, conference
+proceedings, "in preparation".
+
+Every reference list of 24 papers (the above, eight more astro-ph.CO
+including Planck 2018 and DESI DR2, and ten from other fields) now parses
+completely. Below, how the cited entries of twelve of them could be looked up
+without the network. "How found" is links for hyperref PDFs, text for the
+others.
 
 | Paper | How found | List style | Cited entries | arXiv id | DOI | Title | Nothing usable |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -108,8 +143,8 @@ links for hyperref PDFs, text for the others.
 | 2401.00008 (IEEE) | text | [n] | 15 | 0 | 0 | 15 | 0 |
 | 2401.00012 (Word) | text | [n] | 12 | 0 | 0 | 9 | 3 |
 
-Astronomy references ("Simpson, J. 2000, Space Sci. Rev., 93, 285") carry no
-title, so only a journal database such as NASA ADS could resolve them.
+The astronomy paper's references ("Simpson, J. 2000, Space Sci. Rev., 93,
+285") carry no title; journal lookups (above) now resolve them.
 
 Title search, run end to end: Attention resolved 9 of 18 title-only entries,
 BERT 23 of 44, every match checked correct. Most misses are papers that are
@@ -122,7 +157,8 @@ headers, so PDFs and lookups go through the dev server:
 | --- | --- |
 | `GET /api/arxiv/<id>.pdf` | serves `fixtures/arxiv/`, then `.cache/arxiv/`, then downloads from arxiv.org and caches |
 | `GET /api/resolve/title?q=` | arXiv API title search, rate-limited to one call per 3 s |
-| `GET /api/resolve/doi?doi=` | Semantic Scholar DOI lookup |
+| `GET /api/resolve/doi?doi=` | DOI lookup: INSPIRE-HEP, then Semantic Scholar |
+| `GET /api/resolve/journal?j=&v=&p=&y=&b=` | journal reference: INSPIRE-HEP, then the ADS link gateway for candidate bibcodes |
 
 Lookups are cached in `.cache/resolve.json`. `npm run build` produces a static
 site without these routes; deploying needs an equivalent proxy (for example a
@@ -150,9 +186,13 @@ entries taken from real papers, and the reference reader on the fixtures.
 - Superscript citations (common in Word and in medicine) are not detected.
 - In text mode, link boxes are placed by character count within each text
   run, so they can be a few pixels off.
+- JCAP references giving a year instead of the month volume ("JCAP 2021,
+  020") cannot be looked up by journal.
+- ADS bibcodes need the right first-author initial; references starting with
+  a collaboration member rather than the collaboration can miss.
 - Titles with hyphenated words ("Pre-training") can miss in arXiv search;
   a phrase query would fix that.
-- Semantic Scholar rate-limits unauthenticated clients, so DOI lookups can fail
-  under load.
+- DOIs that INSPIRE lacks fall back to Semantic Scholar, which rate-limits
+  unauthenticated clients.
 - Opening a panel scrolls for a full-height panel even when lookup fails and
   the panel then shrinks to a short message.

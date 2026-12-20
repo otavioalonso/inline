@@ -10,8 +10,8 @@
 // When the list cannot be parsed, an entry is cut out around its anchor
 // directly (extractNearAnchor).
 import type { PDFDocumentProxy } from "pdfjs-dist";
-import { layoutPage, type PageLayout } from "./layout";
-import { CitationIndex, parseReferences, type RefEntry, type References } from "./references";
+import { layoutPage, type Line, type PageLayout } from "./layout";
+import { CitationIndex, parseReferences, type ListStart, type RefEntry, type References } from "./references";
 import { baseline, fontSize, joinLines, left, textItems } from "./text";
 
 export interface BibEntry {
@@ -79,11 +79,31 @@ export class Bibliography {
 
   /** The parsed reference list, if one was found. */
   references() {
-    this.refs ??= parseReferences(this.doc.numPages, (i) => this.layout(i)).catch((err) => {
+    this.refs ??= parseReferences(this.doc.numPages, (i) => this.layout(i), () => this.firstAnchoredLine()).catch((err) => {
       console.warn("reference list:", err);
       return null;
     });
     return this.refs;
+  }
+
+  /**
+   * For lists without a heading: the first line, in reading order, sitting
+   * just below a citation anchor on the first page that has any.
+   */
+  private async firstAnchoredLine(): Promise<ListStart | null> {
+    const anchors = [...(await this.loadAnchors()).values()];
+    if (!anchors.length) return null;
+    const pageIndex = Math.min(...anchors.map((a) => a.pageIndex));
+    const onPage = anchors.filter((a) => a.pageIndex === pageIndex);
+    const layout = await this.layout(pageIndex);
+    // Trust anchors' x only when they differ (some classes put all at one x).
+    const trustX = new Set(onPage.map((a) => Math.round(a.x))).size > 1;
+    const colOf = (x: number) => Math.max(0, layout.columns.findIndex(([a, b]) => x >= a - 2 && x < b));
+    const below = (l: Line) =>
+      onPage.some((a) => a.y - l.y >= -2 && a.y - l.y < 3.5 * l.size && (!trustX || colOf(a.x) === l.col));
+    let index = layout.lines.findIndex((l) => below(l) && /^\s*\[\d+\]/.test(l.text));
+    if (index < 0) index = layout.lines.findIndex(below);
+    return index >= 0 ? { pageIndex, index } : null;
   }
 
   private layout(pageIndex: number) {

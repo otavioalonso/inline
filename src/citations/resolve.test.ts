@@ -1,7 +1,7 @@
 // Entries below are taken from real papers, as the bibliography reader
 // extracts them (line breaks joined, labels removed).
 import { describe, expect, it } from "vitest";
-import { findArxivId, findArxivUrl, findDoi, findYear, guessTitle } from "./resolve";
+import { authorInitials, findArxivId, findArxivUrl, findDoi, findYear, guessTitle, isValidNewId } from "./resolve";
 
 describe("guessTitle", () => {
   const cases: [string, string][] = [
@@ -110,4 +110,31 @@ describe("findArxivUrl, findDoi, findYear", () => {
     expect(findDoi("", ["https://doi.org/10.1038/nature14539"])).toBe("10.1038/nature14539");
   });
   it("takes the last year", () => expect(findYear("Vol. 48, No. 1. (Mar., 1993), pp. 65-91.")).toBe(1993));
+});
+
+describe("bare arXiv ids", () => {
+  it.each([
+    ["I. D. McGreer, et al., Mon. Not. R. Astron. Soc. 447, 499 (2015), 1411.5375.", "1411.5375"],
+    ["M. Ouchi et al., ApJ 723 (2010) 869 [1007.2961].", "1007.2961"],
+    ["P. Gaikwad et al., JCAP 09, 057 (2025), 2503.04893.", "2503.04893"],
+  ])("%s", (text, id) => expect(findArxivId(text)).toBe(id));
+
+  it("rejects numbers that cannot be ids", () => {
+    expect(isValidNewId("1311.12345")).toBe(false); // five digits before 2015
+    expect(isValidNewId("1611.1234")).toBe(false); // four digits from 2015
+    expect(isValidNewId("0612.1234")).toBe(false); // before April 2007
+    expect(isValidNewId("2513.01234")).toBe(false); // month 13
+    expect(isValidNewId("9901.00001", new Date("2026-12-20"))).toBe(false); // the future
+    expect(findArxivId("Geochim. Cosmochim. Acta, 53, 197; pp. 1234.5678")).toBeNull();
+  });
+});
+
+describe("authorInitials", () => {
+  it.each([
+    ["Riess, A. G., Yuan, W., et al. 2022, ApJL, 934, L7", ["R"]],
+    ["Planck Collaboration, Aghanim, N., et al. 2020, A&A, 641, A6", ["P"]],
+    ["N. Aghanim et al. (Planck), Astron. Astrophys. 641, A6 (2020)", ["A", "P"]],
+    ["de Bernardis, P., et al., 2000, Nature, 404, 995", ["B", "D"]],
+    ["Böhringer, H., et al. 2004, A&A, 425, 367", ["B"]],
+  ])("%s", (text, initials) => expect(authorInitials(text)).toEqual(initials));
 });

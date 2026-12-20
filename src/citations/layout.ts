@@ -10,8 +10,12 @@ export interface LinePart {
 
 export interface Line {
   pageIndex: number;
-  /** Column index, left to right. */
+  /** Column index, left to right (0 for full-width lines). */
   col: number;
+  /** Horizontal band of the page, top to bottom (see layoutPage). */
+  band: number;
+  /** Position in the page's reading order. */
+  order: number;
   /** Baseline, PDF user space (y up). */
   y: number;
   x0: number;
@@ -26,7 +30,7 @@ export interface PageLayout {
   /** [x0, y0, x1, y1] of the page. */
   view: number[];
   columns: [number, number][];
-  /** All lines, columns left to right, each top to bottom. */
+  /** All lines in reading order. */
   lines: Line[];
 }
 
@@ -35,26 +39,61 @@ export function layoutPage(pageIndex: number, view: number[], allItems: TextItem
   const [x0, , x1] = view;
   const mid = (x0 + x1) / 2;
   const right = (it: TextItem) => left(it) + it.width;
+  const wide = (it: TextItem) => left(it) < mid - 10 && right(it) > mid + 10;
+  const chars = (list: TextItem[]) => list.reduce((n, it) => n + it.str.trim().length, 0);
 
-  // Two columns when text sits on both halves and hardly any run straddles
-  // the middle (titles and wide figures may).
-  const runs = items.filter((it) => it.str.trim());
-  const straddling = runs.filter((it) => left(it) < mid - 10 && right(it) > mid + 10).length;
-  const leftSide = runs.filter((it) => right(it) <= mid + 10).length;
-  const rightSide = runs.filter((it) => left(it) >= mid - 10).length;
-  const twoColumns = runs.length > 0 && straddling < 0.1 * runs.length && leftSide > 5 && rightSide > 5;
+  // Two columns when both halves carry a real share of the text, counted in
+  // characters so that a figure's many tiny labels do not decide it.
+  const total = chars(items) || 1;
+  const leftChars = chars(items.filter((it) => !wide(it) && right(it) <= mid + 10));
+  const rightChars = chars(items.filter((it) => !wide(it) && left(it) >= mid - 10));
+  // ...and the middle is an empty gutter on most rows. A single-column line
+  // can be split into runs that each stay on one side of the middle.
+  const rows = new Map<number, boolean>();
+  for (const it of items) {
+    if (!it.str.trim()) continue;
+    const row = Math.round(baseline(it) / 2);
+    // Trailing spaces make justified left-column runs reach the middle.
+    const inked = (it.width * it.str.trimEnd().length) / it.str.length;
+    const crosses = left(it) < mid - 1 && left(it) + inked > mid + 1;
+    rows.set(row, (rows.get(row) ?? false) || crosses);
+  }
+  // Rows crossing the middle are either few, or come in a block or two (a
+  // wide figure, table or abstract). On a single-column page they come and
+  // go from row to row, wherever runs happen to break.
+  const flags = [...rows.entries()].sort((a, b) => b[0] - a[0]).map(([, crosses]) => crosses);
+  const crossing = flags.filter(Boolean).length;
+  const switches = flags.filter((f, i) => i > 0 && f !== flags[i - 1]).length;
+  // Or: many rows' right-hand text starts at one x, the right column's margin
+  // (pages mixing a big table with two columns of text).
+  const firstRight = new Map<number, number>();
+  for (const it of items) {
+    if (!it.str.trim() || left(it) < mid - 1 || left(it) > mid + 60) continue;
+    const row = Math.round(baseline(it) / 2);
+    firstRight.set(row, Math.min(firstRight.get(row) ?? Infinity, Math.round(left(it))));
+  }
+  const margins = new Map<number, number>();
+  for (const x of firstRight.values()) margins.set(x, (margins.get(x) ?? 0) + 1);
+  const aligned = Math.max(0, ...margins.values());
+  const twoColumns =
+    leftChars > 0.15 * total &&
+    rightChars > 0.15 * total &&
+    (crossing < 0.25 * rows.size || switches <= 6 || aligned >= Math.max(6, 0.15 * rows.size));
   const columns: [number, number][] = twoColumns ? [[x0, mid], [mid, x1]] : [[x0, x1]];
-  const colOf = (it: TextItem) => (twoColumns && left(it) >= mid - 2 ? 1 : 0);
 
-  const lines: Line[] = [];
-  for (let col = 0; col < columns.length; col++) {
-    const colItems = items.filter((it) => colOf(it) === col).sort((a, b) => baseline(b) - baseline(a) || left(a) - left(b));
+  // Lines: runs grouped by baseline, per column; full-width runs ("wide":
+  // titles, abstracts, wide captions) form their own lines.
+  type Key = "wide" | 0 | 1;
+  const keyOf = (it: TextItem): Key => (!twoColumns ? 0 : wide(it) ? "wide" : left(it) >= mid - 2 ? 1 : 0);
+  const raw: { key: Key; line: Line }[] = [];
+  for (const key of ["wide", 0, 1] as Key[]) {
+    const sorted = items.filter((it) => keyOf(it) === key).sort((a, b) => baseline(b) - baseline(a) || left(a) - left(b));
     let group: TextItem[] = [];
     const flush = () => {
-      if (group.length) lines.push(makeLine(pageIndex, col, group));
+      if (group.length) raw.push({ key, line: makeLine(pageIndex, key === 1 ? 1 : 0, group) });
       group = [];
     };
-    for (const it of colItems) {
+    for (const it of sorted) {
       const size = fontSize(it) || 10;
       // Same line when baselines are close; superscripts sit a little higher.
       if (group.length && Math.abs(baseline(group[0]) - baseline(it)) > Math.min(3, size * 0.3)) flush();
@@ -62,6 +101,30 @@ export function layoutPage(pageIndex: number, view: number[], allItems: TextItem
     }
     flush();
   }
+
+  // Bands, top to bottom: a run of wide lines, or a two-column stretch. A
+  // vertical gap empty in both columns also starts a band (revtex sets the
+  // reference list below the balanced end of the text). Reading order is
+  // band by band, and in a two-column band left column then right.
+  raw.sort((a, b) => b.line.y - a.line.y);
+  const bands: (typeof raw)[] = [];
+  raw.forEach((r, i) => {
+    const prev = raw[i - 1];
+    const gap = prev ? prev.line.y - r.line.y : 0;
+    const newBand =
+      !prev || (r.key === "wide") !== (prev.key === "wide") || gap > 4 * Math.max(r.line.size, prev.line.size);
+    if (newBand) bands.push([]);
+    bands[bands.length - 1].push(r);
+  });
+  const lines: Line[] = [];
+  bands.forEach((band, b) => {
+    const ordered = [...band.filter((r) => r.key !== 1), ...band.filter((r) => r.key === 1)];
+    for (const { line } of ordered) {
+      line.band = b;
+      line.order = lines.length;
+      lines.push(line);
+    }
+  });
   return { pageIndex, view, columns, lines };
 }
 
@@ -86,6 +149,8 @@ function makeLine(pageIndex: number, col: number, items: TextItem[]): Line {
   return {
     pageIndex,
     col,
+    band: 0,
+    order: 0,
     y: baseline(main),
     x0: left(items[0]),
     x1: Math.max(...items.map((it) => left(it) + it.width)),
@@ -109,15 +174,20 @@ export function rectOf(line: Line, start: number, end: number): number[] {
   return [xAt(line, start), line.y - 0.25 * line.size, xAt(line, end), line.y + 0.8 * line.size];
 }
 
+/** Within 8% of the page's top or bottom edge. */
+export function inMarginBand(layout: PageLayout, line: Line) {
+  const [, y0, , y1] = layout.view;
+  const band = (y1 - y0) * 0.08;
+  return line.y > y1 - band || line.y < y0 + band;
+}
+
 /**
  * True for running heads and page numbers: short lines near the top or bottom
  * edge, set apart from the body by more than a line's spacing.
  */
 export function isMarginLine(layout: PageLayout, line: Line) {
-  const [, y0, , y1] = layout.view;
-  const band = (y1 - y0) * 0.08;
-  const top = line.y > y1 - band;
-  if ((!top && line.y >= y0 + band) || line.text.trim().length >= 80) return false;
+  if (!inMarginBand(layout, line) || line.text.trim().length >= 80) return false;
+  const top = line.y > (layout.view[1] + layout.view[3]) / 2;
   let gap = Infinity;
   for (const other of layout.lines) {
     if (other !== line && (top ? other.y < line.y : other.y > line.y)) gap = Math.min(gap, Math.abs(other.y - line.y));
