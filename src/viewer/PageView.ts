@@ -224,13 +224,8 @@ export class PageView {
 
   private async fillLayer(layer: Layer) {
     const viewport = this.viewport;
-    layer.textLayer?.cancel();
-    layer.text.replaceChildren();
-    const textLayer = new TextLayer({ textContentSource: await this.getTextContent(), container: layer.text, viewport });
-    layer.textLayer = textLayer;
-    const links = await this.getLinks();
+    const [content, links] = await Promise.all([this.getTextContent(), this.getLinks()]);
     if (viewport !== this.viewport) return;
-    await textLayer.render().catch(() => undefined);
 
     layer.links.replaceChildren(
       ...links.map((link) => {
@@ -261,7 +256,14 @@ export class PageView {
         return a;
       }),
     );
+
+    // Links first: they must not wait on the text layer.
+    layer.textLayer?.cancel();
+    layer.text.replaceChildren();
+    layer.textLayer = new TextLayer({ textContentSource: content, container: layer.text, viewport });
+    await layer.textLayer.render().catch(() => undefined);
   }
+
 }
 
 type LinkElement = HTMLAnchorElement & { link: PdfLink };

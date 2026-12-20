@@ -59,7 +59,27 @@ is the text in that column between its destination and the next one.
 3. a DOI, looked up on Semantic Scholar
 4. a title guessed from the entry, searched with the arXiv API
 
-Unresolved entries show the reference with Google Scholar and arXiv search links.
+Title matches must be exact, or the cited title a prefix of the arXiv title
+(bibliographies shorten titles), and the preprint may not be more than a year
+newer than the cited year. Loose matching picked the wrong paper ("Long
+short-term memory" → "Associative Long Short-Term Memory"). Unresolved
+entries show the reference with Google Scholar and arXiv search links.
+
+### Measured on real papers
+
+Every citation link was followed in five arXiv papers (December 2026):
+
+| Paper | Citations | Entries read | arXiv id in entry | Has DOI | Title only | Nothing usable |
+| --- | --- | --- | --- | --- | --- | --- |
+| Attention (1706.03762) | 40 | 40 | 22 | 0 | 18 | 0 |
+| BERT (1810.04805) | 56 | 56 | 10 | 1 | 44 | 1 |
+| LoRA (2106.09685) | 62 | 62 | 25 | 5 | 32 | 0 |
+| ResNet (1512.03385) | 50 | 50 | 9 | 0 | 38 | 3 |
+| GPT-3 (2005.14165) | 144 | 144 | 77 | 0 | 63 | 4 |
+
+Title search, run end to end: Attention resolved 9 of 18 title-only entries,
+BERT 23 of 44, every match checked correct. Most misses are papers that are
+not on arXiv (LSTM, GloVe, ImageNet, Penn Treebank, SemEval tasks).
 
 **Server** (`server/api.ts`, mounted by `vite.config.ts`). arXiv sends no CORS
 headers, so PDFs and lookups go through the dev server:
@@ -92,8 +112,8 @@ small worker).
   without them (Word, some publishers) need text matching of `[12]` or
   `(Author, 2020)` against the bibliography.
 - A bibliography entry continuing into the next column or page is truncated.
-- Not yet tested against a broad set of real arXiv papers; measuring how
-  often references resolve is the next step.
+- Titles with hyphenated words ("Pre-training") can miss in arXiv search;
+  a phrase query would fix that.
 - Semantic Scholar rate-limits unauthenticated clients, so DOI lookups can fail
   under load.
 - Every page keeps its canvas once rendered; very long documents will want

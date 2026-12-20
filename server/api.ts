@@ -2,7 +2,8 @@
 // cannot fetch PDFs or query its API directly; these routes do it server-side.
 //
 //   GET /api/arxiv/<id>.pdf          PDF for an arXiv id (fixtures, then disk cache, then arxiv.org)
-//   GET /api/resolve/title?q=<title> {arxivId, title} | {arxivId: null}  via the arXiv search API
+//   GET /api/resolve/title?q=<title>[&year=<cited year>]
+//                                    {arxivId, title} | {arxivId: null}  via the arXiv search API
 //   GET /api/resolve/doi?doi=<doi>   {arxivId, title} | {arxivId: null}  via Semantic Scholar
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -11,6 +12,9 @@ import { join } from "node:path";
 type Next = (err?: unknown) => void;
 
 const USER_AGENT = "inline-pdf-viewer/0.1 (local development server)";
+const STOP_WORDS = new Set(
+  "the and for with from into onto over under via are was were its their this that these those not but can".split(" "),
+);
 const ARXIV_ID = /^(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?\/\d{7})(v\d+)?$/;
 
 export function createApi(root: string) {
@@ -61,9 +65,14 @@ export function createApi(root: string) {
     return value;
   }
 
-  function resolveTitle(title: string) {
-    return cached(`title:${normalize(title)}`, async () => {
-      const words = normalize(title).split(" ").filter((w) => w.length > 2).slice(0, 12);
+  function resolveTitle(title: string, year: number | null) {
+    return cached(`title:${normalize(title)}:${year ?? ""}`, async () => {
+      // arXiv drops stop words from its index, so a ti:for term matches nothing.
+      // Numbers ("100,000+") rarely survive arXiv's title tokenizer either.
+      const words = normalize(title)
+        .split(" ")
+        .filter((w) => w.length > 2 && !STOP_WORDS.has(w) && !/\d/.test(w))
+        .slice(0, 12);
       if (words.length === 0) return { arxivId: null };
       const query = words.map((w) => `ti:${w}`).join("+AND+");
       const res = await arxivApiFetch(`https://export.arxiv.org/api/query?search_query=${query}&max_results=5`);
@@ -73,11 +82,14 @@ export function createApi(root: string) {
       for (const entry of xml.split("<entry>").slice(1)) {
         const id = /<id>https?:\/\/arxiv\.org\/abs\/([^<]+?)(v\d+)?<\/id>/.exec(entry)?.[1];
         const found = /<title>([\s\S]*?)<\/title>/.exec(entry)?.[1]?.replace(/\s+/g, " ").trim();
+        const published = Number(/<published>(\d{4})/.exec(entry)?.[1]);
         if (!id || !found) continue;
-        const score = similarity(title, found);
+        // A preprint does not appear long after the work citing it was published.
+        if (year && published > year + 1) continue;
+        const score = titleMatch(title, found);
         if (!best || score > best.score) best = { arxivId: id, title: found, score };
       }
-      return best && best.score >= 0.8 ? { arxivId: best.arxivId, title: best.title } : { arxivId: null };
+      return best && best.score >= 0.9 ? { arxivId: best.arxivId, title: best.title } : { arxivId: null };
     });
   }
 
@@ -107,7 +119,10 @@ export function createApi(root: string) {
         res.end(buf);
         return;
       }
-      if (url.pathname === "/api/resolve/title") return json(res, await resolveTitle(url.searchParams.get("q") ?? ""));
+      if (url.pathname === "/api/resolve/title") {
+        const year = Number(url.searchParams.get("year")) || null;
+        return json(res, await resolveTitle(url.searchParams.get("q") ?? "", year));
+      }
       if (url.pathname === "/api/resolve/doi") return json(res, await resolveDoi(url.searchParams.get("doi") ?? ""));
       next();
     } catch (err) {
@@ -131,6 +146,20 @@ function json(res: ServerResponse, body: unknown, status = 200) {
 
 function normalize(s: string) {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/**
+ * How well an arXiv title matches a cited one: 1 when equal, 0.9 when the
+ * citation is a shortened form (a prefix of at least three words), else the
+ * token similarity. Loose matches pick the wrong paper ("Long short-term
+ * memory" vs "Associative long short-term memory"), so callers want >= 0.9.
+ */
+function titleMatch(cited: string, found: string) {
+  const a = normalize(cited);
+  const b = normalize(found);
+  if (a === b) return 1;
+  if (b.startsWith(`${a} `) && a.split(" ").length >= 3) return 0.9;
+  return similarity(a, b);
 }
 
 /** Token-set Dice coefficient between two titles. */

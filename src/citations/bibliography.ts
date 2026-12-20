@@ -1,9 +1,10 @@
 // Finds the bibliography entry a citation link points to.
 //
 // LaTeX + hyperref (and so almost every arXiv PDF) turns \cite{key} into a
-// link to the named destination "cite.key", which sits just above the
-// entry's first line. An entry is therefore the text in the same column
-// between its destination and the next "cite.*" destination below it.
+// link to the named destination "cite.key", which sits some way above the
+// entry's first line. How far depends on the class and font size, so it is
+// measured per page column (see estimateRaise). An entry is then the lines
+// from its own first line down to the next entry's first line.
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { baseline, fontSize, joinLines, left, textItems } from "./text";
 
@@ -24,6 +25,44 @@ interface Anchor {
   y: number;
 }
 
+interface Line {
+  y: number;
+  x: number;
+  text: string;
+}
+
+function toLines(items: ReturnType<typeof textItems>): Line[] {
+  const lines = new Map<number, Line>();
+  for (const it of items) {
+    const y = Math.round(baseline(it));
+    const line = lines.get(y);
+    if (!line) lines.set(y, { y: baseline(it), x: left(it), text: it.str });
+    else if (left(it) < line.x) Object.assign(line, { x: left(it), text: it.str + line.text });
+    else line.text += it.str;
+  }
+  return [...lines.values()];
+}
+
+/**
+ * How far above an entry's first baseline its anchor sits, as the median
+ * over a column's anchors. An entry's first line is the closest one under the
+ * anchor that starts with a "[n]" label or is not indented (bibliographies
+ * indent continuation lines).
+ */
+function estimateRaise(anchors: Anchor[], lines: Line[]): number {
+  const window = (a: Anchor) => lines.filter((l) => l.y <= a.y + 1 && l.y >= a.y - 40);
+  const near = anchors.flatMap(window);
+  if (!near.length) return 0;
+  const minX = Math.min(...near.map((l) => l.x));
+  const starts = (l: Line) => /^\s*\[[^\]]{1,12}\]/.test(l.text) || l.x <= minX + 1.5;
+  const offsets = anchors
+    .map((a) => window(a).filter(starts).sort((p, q) => q.y - p.y)[0])
+    .map((first, i) => (first ? anchors[i].y - first.y : null))
+    .filter((d): d is number => d !== null)
+    .sort((a, b) => a - b);
+  return offsets.length ? offsets[Math.floor(offsets.length / 2)] : 0;
+}
+
 export function isCitationDest(dest: unknown): dest is string {
   return typeof dest === "string" && dest.startsWith("cite.");
 }
@@ -31,6 +70,7 @@ export function isCitationDest(dest: unknown): dest is string {
 export class Bibliography {
   private anchors?: Promise<Map<string, Anchor>>;
   private entries = new Map<string, Promise<BibEntry | null>>();
+  private raises = new Map<string, number>();
 
   constructor(private doc: PDFDocumentProxy) {}
 
@@ -87,15 +127,17 @@ export class Bibliography {
     const [colStart, colEnd] = straddling >= 3 ? [x0, x1] : anchor.x < mid ? [x0, mid] : [mid, x1];
     const inColumn = (x: number) => x >= colStart - 2 && x < colEnd;
 
-    let bottom = -Infinity;
-    for (const other of anchors.values()) {
-      if (other.pageIndex === anchor.pageIndex && inColumn(other.x) && other.y < anchor.y - 1) {
-        bottom = Math.max(bottom, other.y);
-      }
+    const columnAnchors = [...anchors.values()].filter((a) => a.pageIndex === anchor.pageIndex && inColumn(a.x));
+    const raiseKey = `${anchor.pageIndex}:${colStart}`;
+    let raise = this.raises.get(raiseKey);
+    if (raise === undefined) {
+      raise = estimateRaise(columnAnchors, toLines(items.filter((it) => inColumn(left(it)))));
+      this.raises.set(raiseKey, raise);
     }
-    // Lines of this entry: below its anchor, above the next one (whose anchor
-    // is raised above its own first line, so the tolerance is safe).
-    const inEntry = (x: number, y: number) => inColumn(x) && y <= anchor.y + 1 && y > bottom - 1;
+    const top = anchor.y - raise;
+    let bottom = -Infinity;
+    for (const other of columnAnchors) if (other.y < anchor.y - 1) bottom = Math.max(bottom, other.y - raise);
+    const inEntry = (x: number, y: number) => inColumn(x) && y <= top + 2 && y > bottom + 2;
 
     // Stop at the first gap much taller than a line: below it are page
     // numbers, footers or the next column's material, not this entry.

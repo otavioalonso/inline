@@ -55,11 +55,22 @@ export function guessTitle(text: string): string | null {
   if (quoted) return quoted.replace(/[,.]$/, "");
   // Split on sentence ends, but not after initials ("D. P. Kingma", "Ł. Kaiser") or "et al.".
   const parts = text
-    .split(/(?<!(?:^|[\s.~-])\p{Lu})(?<!\bal)\.\s+/u)
+    .split(/(?<!(?:^|[\s.~-])\p{Lu})(?<!\bal)\.\s+|(?<=[?!])\s+/u)
     .map((p) => p.trim())
     .filter(Boolean);
-  const title = parts.length >= 2 ? parts[1] : null;
-  return title && title.split(/\s+/).length >= 3 ? title.replace(/^In\s+/, "") : null;
+  // Author-year styles put the year between authors and title: "… Le. 2015. Title."
+  const rest = parts.slice(1).filter((p) => !/^\(?\d{4}[a-z]?\)?$/.test(p));
+  const title = rest[0]
+    ?.replace(/^In\s+/, "")
+    .replace(/\.$/, "")
+    .replace(/,?\s*\(?\d{4}[a-z]?\)?$/, "");
+  return title && title.split(/\s+/).length >= 3 ? title : null;
+}
+
+/** The publication year of an entry: its last plausible 4-digit year. */
+export function findYear(text: string): number | null {
+  const years = [...text.matchAll(/\b(19[5-9]\d|20\d\d)[a-z]?\b/g)].map((m) => Number(m[1]));
+  return years.length ? years[years.length - 1] : null;
 }
 
 export async function resolveEntry(entry: BibEntry): Promise<Resolution> {
@@ -70,10 +81,12 @@ export async function resolveEntry(entry: BibEntry): Promise<Resolution> {
 
   const tried: string[] = [];
   let failure: string | null = null;
+  const year = findYear(entry.text);
   const lookup = async (kind: "doi" | "title", value: string) => {
     tried.push(`${kind} “${value}”`);
-    const param = kind === "doi" ? "doi" : "q";
-    const res = await fetch(`${import.meta.env.BASE_URL}api/resolve/${kind}?${param}=${encodeURIComponent(value)}`);
+    const query = new URLSearchParams(kind === "doi" ? { doi: value } : { q: value });
+    if (kind === "title" && year) query.set("year", String(year));
+    const res = await fetch(`${import.meta.env.BASE_URL}api/resolve/${kind}?${query}`);
     const body = (await res.json()) as { arxivId?: string | null; title?: string; error?: string };
     if (!res.ok || body.error) {
       failure = body.error ?? `HTTP ${res.status}`;
