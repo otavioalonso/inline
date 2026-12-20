@@ -1,0 +1,302 @@
+// A scrollable stack of pages. Clicking a citation splits its page below the
+// citation's line and opens an InlinePanel there, which holds another
+// DocumentView for the cited paper, so panels nest.
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import { Bibliography, type BibEntry } from "../citations/bibliography";
+import { findArxivUrl, resolveEntry } from "../citations/resolve";
+import { textItems } from "../citations/text";
+import { arxivPdfUrl, openPdf, type PdfSource } from "../pdf";
+import { computeCut } from "./cut";
+import { InlinePanel } from "./InlinePanel";
+import { div, PageView, type PageHost, type PdfLink } from "./PageView";
+import { hideTooltip, showTooltip } from "./tooltip";
+
+interface OpenPanel {
+  page: PageView;
+  link: PdfLink;
+  panel: InlinePanel;
+  child?: DocumentView;
+}
+
+export interface DocumentViewOptions {
+  depth: number;
+  /** Widest a page gets when fitting the view's width. */
+  maxPageWidth?: number;
+  onScaleChange?(scale: number): void;
+}
+
+export class DocumentView implements PageHost {
+  readonly el = div("doc-scroll");
+  private pagesEl = div("doc-pages");
+  pages: PageView[] = [];
+  doc?: PDFDocumentProxy;
+  private bib?: Bibliography;
+  private scale = 1;
+  private fitWidth = true;
+  private open?: OpenPanel;
+  private panelHeight?: number;
+  private hoverTimer?: number;
+  private destroyed = false;
+  private io = new IntersectionObserver((entries) => this.onIntersect(entries), {
+    root: this.el,
+    rootMargin: "50% 0px",
+  });
+  private ro = new ResizeObserver(() => this.fitWidth && this.applyScale(this.fitScale()));
+
+  constructor(private opts: DocumentViewOptions) {
+    this.el.dataset.depth = String(opts.depth);
+    this.el.append(this.pagesEl);
+  }
+
+  async load(source: PdfSource) {
+    const doc = await openPdf(source);
+    if (this.destroyed) {
+      void doc.loadingTask.destroy();
+      return;
+    }
+    this.doc = doc;
+    this.bib = new Bibliography(doc);
+    const pages = await Promise.all(Array.from({ length: doc.numPages }, (_, i) => doc.getPage(i + 1)));
+    this.scale = this.fitScaleFor(pages[0].getViewport({ scale: 1 }).width);
+    this.pages = pages.map((page, i) => new PageView(page, i, this, this.scale));
+    this.pagesEl.replaceChildren(...this.pages.map((p) => p.el));
+    for (const p of this.pages) this.io.observe(p.el);
+    this.ro.observe(this.el);
+    this.opts.onScaleChange?.(this.scale);
+  }
+
+  get currentScale() {
+    return this.scale;
+  }
+
+  setScale(scale: number) {
+    this.fitWidth = false;
+    this.applyScale(Math.min(5, Math.max(0.25, scale)));
+  }
+
+  fit() {
+    this.fitWidth = true;
+    this.applyScale(this.fitScale());
+  }
+
+  /** The innermost view with an open panel, for Esc. */
+  deepestOpen(): DocumentView | undefined {
+    return this.open?.child?.deepestOpen() ?? (this.open ? this : undefined);
+  }
+
+  closePanel() {
+    return this.close(true);
+  }
+
+  destroy() {
+    this.destroyed = true;
+    this.io.disconnect();
+    this.ro.disconnect();
+    this.open?.child?.destroy();
+    void this.doc?.loadingTask.destroy();
+  }
+
+  // --- PageHost ---------------------------------------------------------------
+
+  onLinkClick(page: PageView, link: PdfLink, el: HTMLElement) {
+    clearTimeout(this.hoverTimer);
+    hideTooltip();
+    if (link.kind === "internal") return void this.goTo(link.dest);
+    if (link.kind === "url") {
+      const arxivId = findArxivUrl([link.url]);
+      if (arxivId) return void this.openInline(page, link, el, null, link.url);
+      window.open(link.url, "_blank", "noopener");
+      return;
+    }
+    void this.openInline(page, link, el, link.dest, null);
+  }
+
+  onLinkHover(_page: PageView, link: PdfLink, el: HTMLElement, entering: boolean) {
+    clearTimeout(this.hoverTimer);
+    // No preview for the citation whose panel is already open.
+    if (!entering || link.kind !== "cite" || !this.bib || this.open?.link === link) return hideTooltip();
+    const bib = this.bib;
+    this.hoverTimer = window.setTimeout(async () => {
+      const entry = await bib.entry(link.dest);
+      if (entry && el.matches(":hover")) showTooltip(el, entry.label ? `[${entry.label}] ${entry.text}` : entry.text);
+    }, 300);
+  }
+
+  // --- Inline panels ------------------------------------------------------------
+
+  private async openInline(page: PageView, link: PdfLink, linkEl: HTMLElement, dest: string | null, url: string | null) {
+    if (this.open?.link === link) return this.close(true);
+
+    const cutY = computeCut(textItems(await page.getTextContent()), link.rect);
+    const linkRect = linkEl.getBoundingClientRect();
+
+    // Close the open panel first. Below the citation it does not move the
+    // citation, so it goes at once. Above it, scrolling up by its height keeps
+    // the citation in place; when there is not that much room above, the
+    // close is animated so the citation slides up rather than jumps.
+    if (this.open) {
+      const old = this.open.panel.el.getBoundingClientRect();
+      if (old.top >= linkRect.top) await this.close(false);
+      else if (this.el.scrollTop >= old.height) {
+        await this.close(false);
+        this.el.scrollTop -= old.height;
+      } else await this.close(true, true);
+    }
+
+    const height = this.panelHeight ?? Math.round(Math.min(900, Math.max(240, this.el.clientHeight * 0.62)));
+    const panel = new InlinePanel({
+      height,
+      notchX: notchX(page, link),
+      onClose: () => void this.close(true),
+      onResize: (h) => (this.panelHeight = h),
+    });
+    const open: OpenPanel = { page, link, panel };
+    this.open = open;
+    page.setActiveLink(link);
+    page.split(cutY, panel.el);
+
+    // Grow the panel; scroll along so it ends up in view while the citation
+    // line stays visible.
+    const view = this.el.getBoundingClientRect();
+    const panelTop = panel.el.getBoundingClientRect().top - view.top;
+    const want = Math.max(0, Math.min(panelTop + height + 16 - this.el.clientHeight, panelTop - 72));
+    const start = this.el.scrollTop;
+    const opened = panel.animate(height, (p) => (this.el.scrollTop = start + want * p));
+
+    void this.fill(open, dest, url);
+    await opened;
+  }
+
+  private async fill(open: OpenPanel, dest: string | null, url: string | null) {
+    const { panel } = open;
+    const alive = () => this.open === open;
+    let entry: BibEntry | null = null;
+    if (dest) {
+      panel.setEntry(null, dest.slice("cite.".length));
+      panel.setStatus("Finding reference…", "busy");
+      entry = (await this.bib!.entry(dest)) ?? null;
+      if (!alive()) return;
+      panel.setEntry(entry, dest.slice("cite.".length));
+      if (!entry) {
+        panel.setStatus("Entry not found", "warn");
+        panel.showMessage("<p>This citation points to a destination the bibliography reader could not make sense of.</p>");
+        return;
+      }
+    } else {
+      panel.setEntry(null, url!);
+    }
+
+    let arxivId: string;
+    if (entry) {
+      panel.setStatus("Looking up arXiv…", "busy");
+      const res = await resolveEntry(entry);
+      if (!alive()) return;
+      if (res.status !== "found") {
+        panel.setStatus(res.status === "error" ? "Lookup failed" : "Not on arXiv", "warn");
+        const q = encodeURIComponent(entry.text.slice(0, 300));
+        panel.setActions([
+          { label: "Scholar ↗", href: `https://scholar.google.com/scholar?q=${q}` },
+          { label: "arXiv search ↗", href: `https://arxiv.org/search/?searchtype=all&query=${q}` },
+        ]);
+        const tried = res.tried.length ? `<p class="muted">Tried ${escape(res.tried.join(", "))}.</p>` : "";
+        const why = res.status === "error" ? `<p class="muted">${escape(res.message)}</p>` : "";
+        panel.showMessage(`<p>No arXiv version found for this reference.</p>${tried}${why}`);
+        return;
+      }
+      arxivId = res.arxivId;
+    } else {
+      arxivId = findArxivUrl([url!])!;
+    }
+
+    panel.setStatus(`arXiv:${arxivId}`, "ok");
+    panel.setActions([{ label: "abs ↗", href: `https://arxiv.org/abs/${arxivId}` }]);
+    const child = new DocumentView({ depth: this.opts.depth + 1 });
+    open.child = child;
+    // In the DOM before loading, so the first layout fits the panel's width.
+    panel.body.replaceChildren(child.el);
+    panel.setStatus(`Loading arXiv:${arxivId}…`, "busy");
+    try {
+      // Fetched here rather than by pdf.js so that server errors are readable.
+      const res = await fetch(arxivPdfUrl(arxivId));
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
+      await child.load({ data: new Uint8Array(await res.arrayBuffer()) });
+      if (!alive()) return;
+      panel.setStatus(`arXiv:${arxivId}`, "ok");
+    } catch (err) {
+      if (!alive()) return;
+      panel.setStatus("Download failed", "warn");
+      const why = err instanceof Error ? err.message : String(err);
+      panel.showMessage(`<p>Could not load arXiv:${escape(arxivId)}.</p><p class="muted">${escape(why)}</p>`);
+    }
+  }
+
+  /** `compensate` scrolls up as the panel shrinks, so content below it stays put. */
+  private async close(animate: boolean, compensate = false) {
+    const open = this.open;
+    if (!open) return;
+    this.open = undefined;
+    open.page.setActiveLink(undefined);
+    if (animate) {
+      const start = this.el.scrollTop;
+      const height = open.panel.el.offsetHeight;
+      await open.panel.animate(0, compensate ? (p) => (this.el.scrollTop = start - height * p) : undefined, 180);
+    }
+    open.child?.destroy();
+    open.page.unsplit();
+  }
+
+  // --- Layout -------------------------------------------------------------------
+
+  private fitScale() {
+    return this.pages.length ? this.fitScaleFor(this.pages[0].width / this.pages[0].scale) : this.scale;
+  }
+
+  private fitScaleFor(pageWidth: number) {
+    const style = getComputedStyle(this.pagesEl);
+    const padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+    const available = Math.max(200, this.el.clientWidth - padding);
+    return Math.min(available, this.opts.maxPageWidth ?? Infinity) / pageWidth;
+  }
+
+  private applyScale(scale: number) {
+    if (Math.abs(scale - this.scale) < 1e-3) return;
+    // Keep the page at the top of the view, and the position within it.
+    const anchor = this.pages.find((p) => p.el.offsetTop + p.el.offsetHeight > this.el.scrollTop);
+    const within = anchor ? (this.el.scrollTop - anchor.el.offsetTop) / anchor.el.offsetHeight : 0;
+    this.scale = scale;
+    for (const p of this.pages) p.setScale(scale);
+    if (this.open) this.open.panel.setNotch(notchX(this.open.page, this.open.link));
+    if (anchor) this.el.scrollTop = anchor.el.offsetTop + within * anchor.el.offsetHeight;
+    this.opts.onScaleChange?.(scale);
+  }
+
+  private onIntersect(entries: IntersectionObserverEntry[]) {
+    for (const entry of entries) {
+      const page = this.pages[Number((entry.target as HTMLElement).dataset.page) - 1];
+      if (!page) continue;
+      page.visible = entry.isIntersecting;
+      if (page.visible) void page.draw();
+    }
+  }
+
+  private async goTo(dest: string | unknown[]) {
+    if (!this.doc) return;
+    const explicit = typeof dest === "string" ? await this.doc.getDestination(dest) : dest;
+    if (!explicit) return;
+    const [ref, kind, , y] = explicit as [unknown, { name: string }, number | null, number | null];
+    const index = typeof ref === "number" ? ref : await this.doc.getPageIndex(ref as never);
+    const page = this.pages[index];
+    if (!page) return;
+    const offset = kind?.name === "XYZ" && y != null ? page.offsetOf(y) : 0;
+    this.el.scrollTo({ top: page.el.offsetTop + offset - 24, behavior: "smooth" });
+  }
+}
+
+/** x of the citation's centre, which the panel's notch points at. */
+function notchX(page: PageView, link: PdfLink) {
+  return page.xOf((link.rect[0] + link.rect[2]) / 2, link.rect[1]);
+}
+
+function escape(s: string) {
+  return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
+}

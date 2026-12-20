@@ -1,0 +1,29 @@
+% Local fixture served as arXiv:9912.00002. Short, single column, cites
+% 9912.00001 back so that panels can nest more than one level deep.
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{mathptmx}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,citecolor=blue!60!black]{hyperref}
+\title{Margin Notes Considered Helpful}
+\author{C. Scribe}
+\date{Fixture paper}
+\begin{document}
+\maketitle
+\begin{abstract}
+%%FILLER:2%%
+\end{abstract}
+\section{Notes}
+%%FILLER:4%%
+Lattice methods~\cite{lattice} go further. %%FILLER:3%%
+
+%%FILLER:4%%
+\section{Conclusion}
+%%FILLER:3%%
+\begin{thebibliography}{9}
+\bibitem{lattice}
+A.~Author and B.~Writer.
+\newblock Lattice methods for inline reading.
+\newblock arXiv:9912.00001, 2024.
+\end{thebibliography}
+\end{document}

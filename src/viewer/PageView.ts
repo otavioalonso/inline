@@ -1,0 +1,283 @@
+// One PDF page: canvas, text layer (for selection) and link layer.
+//
+// A page can be split at a y position to host an inline panel. The part
+// above the cut and the part below are two clipped windows onto two copies
+// of the page layers, with the panel in between:
+//
+//   .page
+//     .slice.top     (height = cut)        -> layer 0
+//     .inline-panel
+//     .slice.bottom  (height = rest)       -> layer 1, shifted up by the cut
+import { TextLayer, type PDFPageProxy, type PageViewport, type RenderTask } from "pdfjs-dist";
+import type { TextContent } from "pdfjs-dist/types/src/display/api";
+import { isCitationDest } from "../citations/bibliography";
+
+export type PdfLink = { rect: number[] } & (
+  | { kind: "cite"; dest: string }
+  | { kind: "internal"; dest: string | unknown[] }
+  | { kind: "url"; url: string }
+);
+
+export interface PageHost {
+  onLinkClick(page: PageView, link: PdfLink, el: HTMLElement): void;
+  onLinkHover(page: PageView, link: PdfLink, el: HTMLElement, entering: boolean): void;
+}
+
+interface Layer {
+  el: HTMLDivElement;
+  canvas: HTMLCanvasElement;
+  text: HTMLDivElement;
+  links: HTMLDivElement;
+  textLayer?: TextLayer;
+}
+
+const MAX_CANVAS_PIXELS = 16_777_216;
+
+export class PageView {
+  readonly el = div("pdf-page");
+  private top = div("slice slice-top");
+  private bottom?: HTMLDivElement;
+  private panel?: HTMLElement;
+  private cutY?: number;
+  private layers: Layer[] = [];
+  viewport: PageViewport;
+  visible = false;
+  private renderedScale = 0;
+  private renderTask?: RenderTask;
+  private renderToken = 0;
+  private textContent?: Promise<TextContent>;
+  private activeLink?: PdfLink;
+  private links?: Promise<PdfLink[]>;
+
+  constructor(
+    readonly page: PDFPageProxy,
+    readonly index: number,
+    private host: PageHost,
+    scale: number,
+  ) {
+    this.viewport = page.getViewport({ scale });
+    this.el.dataset.page = String(index + 1);
+    this.layers.push(this.makeLayer());
+    this.top.append(this.layers[0].el);
+    this.el.append(this.top);
+    this.layout();
+  }
+
+  get scale() {
+    return this.viewport.scale;
+  }
+  get width() {
+    return this.viewport.width;
+  }
+  get height() {
+    return this.viewport.height;
+  }
+  get isSplit() {
+    return this.cutY !== undefined;
+  }
+
+  getTextContent() {
+    return (this.textContent ??= this.page.getTextContent());
+  }
+
+  getLinks() {
+    return (this.links ??= this.page.getAnnotations().then((annots) =>
+      annots.flatMap((a): PdfLink[] => {
+        if (a.subtype !== "Link") return [];
+        const rect = a.rect as number[];
+        const url: string | undefined = a.url ?? a.unsafeUrl;
+        if (url) return [{ kind: "url", rect, url }];
+        if (isCitationDest(a.dest)) return [{ kind: "cite", rect, dest: a.dest }];
+        if (a.dest) return [{ kind: "internal", rect, dest: a.dest }];
+        return [];
+      }),
+    ));
+  }
+
+  setScale(scale: number) {
+    if (scale === this.viewport.scale) return;
+    this.viewport = this.page.getViewport({ scale });
+    this.layout();
+    void this.draw();
+  }
+
+  /** Renders the page if it is visible and not yet rendered at this scale. */
+  async draw() {
+    if (!this.visible || this.renderedScale === this.viewport.scale) return;
+    const token = ++this.renderToken;
+    const viewport = this.viewport;
+    this.renderTask?.cancel();
+
+    const ratio = window.devicePixelRatio || 1;
+    const outScale = Math.min(ratio, Math.sqrt(MAX_CANVAS_PIXELS / (viewport.width * viewport.height)));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.floor(viewport.width * outScale);
+    canvas.height = Math.floor(viewport.height * outScale);
+    const canvasContext = canvas.getContext("2d")!;
+    this.renderTask = this.page.render({
+      canvas,
+      canvasContext,
+      viewport,
+      transform: outScale !== 1 ? [outScale, 0, 0, outScale, 0, 0] : undefined,
+    });
+    try {
+      await this.renderTask.promise;
+    } catch (err) {
+      if ((err as Error)?.name !== "RenderingCancelledException") console.error(err);
+      return;
+    }
+    if (token !== this.renderToken) return;
+    this.renderedScale = viewport.scale;
+    this.layers[0].canvas.replaceWith(canvas);
+    this.layers[0].canvas = canvas;
+    canvas.className = "page-canvas";
+    for (const layer of this.layers.slice(1)) copyCanvas(canvas, layer);
+    await Promise.all(this.layers.map((layer) => this.fillLayer(layer)));
+  }
+
+  /** Splits the page at `cutY` (PDF user space) and puts `panel` in the gap. */
+  split(cutY: number, panel: HTMLElement) {
+    this.unsplit();
+    this.cutY = cutY;
+    this.panel = panel;
+    const layer = this.makeLayer();
+    this.layers.push(layer);
+    this.bottom = div("slice slice-bottom");
+    this.bottom.append(layer.el);
+    this.el.classList.add("split");
+    this.el.append(panel, this.bottom);
+    if (this.renderedScale) {
+      copyCanvas(this.layers[0].canvas, layer);
+      void this.fillLayer(layer);
+    }
+    this.layout();
+  }
+
+  unsplit() {
+    if (this.cutY === undefined) return;
+    this.panel?.remove();
+    this.bottom?.remove();
+    this.layers[1]?.textLayer?.cancel();
+    this.layers.length = 1;
+    this.panel = this.bottom = this.cutY = undefined;
+    this.el.classList.remove("split");
+    this.layout();
+  }
+
+  /** Highlights the link whose panel is open; survives re-renders. */
+  setActiveLink(link: PdfLink | undefined) {
+    this.activeLink = link;
+    for (const layer of this.layers) {
+      for (const a of layer.links.children) a.classList.toggle("active", (a as LinkElement).link === link);
+    }
+  }
+
+  /** Converts a PDF y coordinate into a CSS-pixel offset within the page element. */
+  offsetOf(pdfY: number) {
+    const y = this.viewport.convertToViewportPoint(0, pdfY)[1];
+    if (this.cutY === undefined || y <= this.cutPx()) return y;
+    return y + (this.panel?.offsetHeight ?? 0);
+  }
+
+  /** x of a PDF point in CSS pixels from the page's left edge. */
+  xOf(pdfX: number, pdfY: number) {
+    return this.viewport.convertToViewportPoint(pdfX, pdfY)[0];
+  }
+
+  private cutPx() {
+    return Math.round(this.viewport.convertToViewportPoint(0, this.cutY!)[1]);
+  }
+
+  private layout() {
+    const { width, height } = this.viewport;
+    this.el.style.width = `${width}px`;
+    this.el.style.setProperty("--total-scale-factor", String(this.viewport.scale));
+    for (const layer of this.layers) {
+      layer.el.style.width = `${width}px`;
+      layer.el.style.height = `${height}px`;
+    }
+    if (this.cutY === undefined) {
+      this.top.style.height = `${height}px`;
+    } else {
+      const cut = this.cutPx();
+      this.top.style.height = `${cut}px`;
+      this.bottom!.style.height = `${height - cut}px`;
+      this.layers[1].el.style.top = `${-cut}px`;
+    }
+    if (this.renderedScale !== this.viewport.scale) {
+      // Keep the stale bitmap, stretched, until the new one is ready.
+      for (const layer of this.layers) {
+        layer.links.replaceChildren();
+      }
+    }
+  }
+
+  private makeLayer(): Layer {
+    const el = div("page-layer");
+    const canvas = document.createElement("canvas");
+    canvas.className = "page-canvas";
+    const text = div("textLayer");
+    const links = div("link-layer");
+    el.append(canvas, text, links);
+    return { el, canvas, text, links };
+  }
+
+  private async fillLayer(layer: Layer) {
+    const viewport = this.viewport;
+    layer.textLayer?.cancel();
+    layer.text.replaceChildren();
+    const textLayer = new TextLayer({ textContentSource: await this.getTextContent(), container: layer.text, viewport });
+    layer.textLayer = textLayer;
+    const links = await this.getLinks();
+    if (viewport !== this.viewport) return;
+    await textLayer.render().catch(() => undefined);
+
+    layer.links.replaceChildren(
+      ...links.map((link) => {
+        const [x1, y1] = viewport.convertToViewportPoint(link.rect[0], link.rect[1]);
+        const [x2, y2] = viewport.convertToViewportPoint(link.rect[2], link.rect[3]);
+        const a = document.createElement("a") as LinkElement;
+        a.link = link;
+        a.className = `pdf-link pdf-link-${link.kind}`;
+        a.classList.toggle("active", link === this.activeLink);
+        Object.assign(a.style, {
+          left: `${Math.min(x1, x2)}px`,
+          top: `${Math.min(y1, y2)}px`,
+          width: `${Math.abs(x2 - x1)}px`,
+          height: `${Math.abs(y2 - y1)}px`,
+        });
+        if (link.kind === "url") {
+          a.href = link.url;
+          a.title = link.url;
+        }
+        a.addEventListener("click", (e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey) return; // let the browser open URLs in a tab
+          e.preventDefault();
+          e.stopPropagation();
+          this.host.onLinkClick(this, link, a);
+        });
+        a.addEventListener("mouseenter", () => this.host.onLinkHover(this, link, a, true));
+        a.addEventListener("mouseleave", () => this.host.onLinkHover(this, link, a, false));
+        return a;
+      }),
+    );
+  }
+}
+
+type LinkElement = HTMLAnchorElement & { link: PdfLink };
+
+function copyCanvas(source: HTMLCanvasElement, layer: Layer) {
+  const canvas = document.createElement("canvas");
+  canvas.className = "page-canvas";
+  canvas.width = source.width;
+  canvas.height = source.height;
+  canvas.getContext("2d")!.drawImage(source, 0, 0);
+  layer.canvas.replaceWith(canvas);
+  layer.canvas = canvas;
+}
+
+export function div(className: string) {
+  const el = document.createElement("div");
+  el.className = className;
+  return el;
+}

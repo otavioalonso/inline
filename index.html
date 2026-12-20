@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Inline</title>
+  </head>
+  <body>
+    <header class="toolbar">
+      <span class="brand">inline</span>
+      <form class="open-form">
+        <input name="source" placeholder="arXiv id or PDF URL" autocomplete="off" spellcheck="false" />
+        <button type="submit">Open</button>
+        <label class="file-button">File…<input type="file" accept="application/pdf" hidden /></label>
+      </form>
+      <span class="doc-name"></span>
+      <div class="zoom">
+        <button type="button" data-zoom="out" title="Zoom out (−)">−</button>
+        <span class="zoom-level">100%</span>
+        <button type="button" data-zoom="in" title="Zoom in (+)">+</button>
+        <button type="button" data-zoom="fit" title="Fit width (0)">Fit</button>
+      </div>
+    </header>
+    <main class="viewer"></main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

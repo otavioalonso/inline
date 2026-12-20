@@ -1,0 +1,37 @@
+% Local fixture served as arXiv:9912.00001 (an impossible identifier, so it
+% can never collide with a real paper). Single column; cites 9912.00002 so
+% that nested inline panels can be tried.
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{mathptmx}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,citecolor=blue!60!black]{hyperref}
+\title{Lattice Methods for Inline Reading}
+\author{A. Author \and B. Writer}
+\date{Fixture paper}
+\begin{document}
+\maketitle
+\begin{abstract}
+%%FILLER:2%%
+\end{abstract}
+\section{Introduction}
+%%FILLER:4%%
+Margin notes~\cite{margins} are the closest relative of this work. %%FILLER:2%%
+
+%%FILLER:4%%
+\section{Lattices}
+%%FILLER:4%%
+
+%%FILLER:4%%
+A second look at~\cite{margins} shows the effect again. %%FILLER:3%%
+
+%%FILLER:4%%
+\section{Discussion}
+%%FILLER:4%%
+\begin{thebibliography}{9}
+\bibitem{margins}
+C.~Scribe.
+\newblock Margin notes considered helpful.
+\newblock arXiv:9912.00002, 2025.
+\end{thebibliography}
+\end{document}

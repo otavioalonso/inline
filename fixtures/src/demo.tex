@@ -1,0 +1,107 @@
+% Demo paper for the Inline viewer. Two-column, numeric citations, hyperref.
+% %%FILLER:n%% markers are replaced with generated filler paragraphs by
+% scripts/build-fixtures.mjs.
+\documentclass[10pt,twocolumn]{article}
+\usepackage[margin=0.75in]{geometry}
+\usepackage{mathptmx}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,citecolor=blue!60!black,urlcolor=magenta!60!black]{hyperref}
+\title{Reading Papers Inline: A Demonstration Document}
+\author{The Inline Project}
+\date{}
+\begin{document}
+\maketitle
+
+\begin{abstract}
+%%FILLER:1%%
+This document exists to exercise the inline citation viewer: every
+citation below resolves differently. Lattice methods~\cite{lattice} and
+margin notes~\cite{margins} are local fixtures, attention~\cite{vaswani}
+carries an explicit arXiv identifier, residual networks~\cite{he} carry
+only a DOI, Adam~\cite{kingma} carries only a title, holography~\cite{maldacena}
+uses an old-style identifier, and the \TeX book~\cite{knuth} cannot be resolved.
+\end{abstract}
+
+\section{Introduction}
+%%FILLER:2%%
+Earlier work on lattice reading~\cite{lattice} suggested that context
+switches dominate reading time. %%FILLER:1%%
+
+%%FILLER:7%%
+Attention mechanisms~\cite{vaswani} are a natural point of comparison.
+%%FILLER:2%%
+
+\section{Related Work}
+%%FILLER:7%%
+Margin notes~\cite{margins} take a different approach. %%FILLER:2%%
+
+%%FILLER:2%%
+Optimisation is usually performed with Adam~\cite{kingma}, and deep
+models frequently use residual connections~\cite{he}. %%FILLER:1%%
+
+\section{Method}
+%%FILLER:7%%
+As in~\cite{lattice,margins}, the reader keeps their place. %%FILLER:2%%
+
+%%FILLER:7%%
+Typesetting follows the conventions of~\cite{knuth}. %%FILLER:2%%
+
+\subsection{Splitting the page}
+%%FILLER:7%%
+Holographic dualities~\cite{maldacena} are mentioned here only to
+exercise old-style arXiv identifiers. %%FILLER:2%%
+
+%%FILLER:9%%
+
+\section{Evaluation}
+%%FILLER:9%%
+We repeat the comparison with~\cite{vaswani} on longer documents.
+%%FILLER:7%%
+
+%%FILLER:9%%
+
+\section{Conclusion}
+%%FILLER:7%%
+Margin notes~\cite{margins} remain complementary. %%FILLER:1%%
+
+\begin{thebibliography}{9}
+\bibitem{lattice}
+A.~Author and B.~Writer.
+\newblock Lattice methods for inline reading.
+\newblock arXiv:9912.00001, 2024.
+
+\bibitem{margins}
+C.~Scribe.
+\newblock Margin notes considered helpful.
+\newblock \url{https://arxiv.org/abs/9912.00002}, 2025.
+
+\bibitem{vaswani}
+A.~Vaswani, N.~Shazeer, N.~Parmar, J.~Uszkoreit, L.~Jones, A.~N. Gomez,
+  {\L}.~Kaiser, and I.~Polosukhin.
+\newblock Attention is all you need.
+\newblock In \emph{Advances in Neural Information Processing Systems}, 2017.
+\newblock arXiv:1706.03762.
+
+\bibitem{he}
+K.~He, X.~Zhang, S.~Ren, and J.~Sun.
+\newblock Deep residual learning for image recognition.
+\newblock In \emph{CVPR}, 2016.
+\newblock doi:10.1109/CVPR.2016.90.
+
+\bibitem{kingma}
+D.~P. Kingma and J.~Ba.
+\newblock Adam: A method for stochastic optimization.
+\newblock In \emph{International Conference on Learning Representations}, 2015.
+
+\bibitem{maldacena}
+J.~Maldacena.
+\newblock The large {N} limit of superconformal field theories and supergravity.
+\newblock \emph{Adv. Theor. Math. Phys.}, 2:231--252, 1998.
+\newblock hep-th/9711200.
+
+\bibitem{knuth}
+D.~E. Knuth.
+\newblock \emph{The {\TeX}book}.
+\newblock Addison-Wesley, 1984.
+\end{thebibliography}
+\end{document}
