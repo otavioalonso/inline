@@ -46,25 +46,57 @@ export function findDoi(text: string, urls: string[]): string | null {
   return DOI.exec(text)?.[1].replace(/[.,;)\]]+$/, "") ?? null;
 }
 
+// Author lists, for stripping them off the front of an entry.
+const NAME = String.raw`\p{Lu}[\p{L}'’´¨˛-]*`;
+const INITIALS = String.raw`(?:\p{Lu}\.\s?-?)+`;
+const SEP = String.raw`(?:\s*[,;]\s*(?:and\s+|&\s*)?|\s+and\s+|\s*&\s*)`;
+const ET_AL = String.raw`(?:,?\s*et\s+al\.?)?`;
+const AUTHOR_LISTS = [
+  // Inverted: "Hu, B., Zhao, C., and Liu, B." / "Hebb, D." / "Ozumi, M.; Tononi, G."
+  new RegExp(String.raw`^(?:${NAME}(?:\s${NAME})*,\s*${INITIALS}${SEP}?)+${ET_AL}\s*`, "u"),
+  // Initials first: "D. P. Kingma and J. Ba." / "D.M. Priest and M. Shrader,"
+  new RegExp(String.raw`^(?:${INITIALS}\s?${NAME}${SEP})*${INITIALS}\s?${NAME}${ET_AL}\s*[.,]\s+`, "u"),
+  // Initials after the surname: "Tononi G." / "Vityaev E.E., Martynovich V.V."
+  new RegExp(String.raw`^(?:${NAME}\s+${INITIALS}${SEP}?)+${ET_AL}\s*`, "u"),
+];
+
+/** Where a title ends: a sentence end (not after an initial), or a comma before venue, volume or year. */
+const TITLE_END = new RegExp(
+  String.raw`(?<!(?:^|[\s.~-])\p{Lu})(?<!\bal)\.\s+|(?<=[?!])\s+|,\s+(?=(?:In\s|in\s|Proc|IEEE|Phys|J\.|Journal|Trans|vol|pp|arXiv|\d))`,
+  "u",
+);
+
 /**
- * Guesses the title of an entry. Quoted titles are taken as is; otherwise
- * assumes the common "Authors. Title. Venue." layout of numeric styles.
+ * Guesses the title of an entry: a quoted title if there is one, else the
+ * text after the author list (and any year), up to the end of the sentence.
  */
 export function guessTitle(text: string): string | null {
   const quoted = /[“"‘]([^”"’]{12,300})[”"’]/.exec(text)?.[1];
   if (quoted) return quoted.replace(/[,.]$/, "");
-  // Split on sentence ends, but not after initials ("D. P. Kingma", "Ł. Kaiser") or "et al.".
-  const parts = text
-    .split(/(?<!(?:^|[\s.~-])\p{Lu})(?<!\bal)\.\s+|(?<=[?!])\s+/u)
-    .map((p) => p.trim())
-    .filter(Boolean);
-  // Author-year styles put the year between authors and title: "… Le. 2015. Title."
-  const rest = parts.slice(1).filter((p) => !/^\(?\d{4}[a-z]?\)?$/.test(p));
-  const title = rest[0]
-    ?.replace(/^In\s+/, "")
-    .replace(/\.$/, "")
-    .replace(/,?\s*\(?\d{4}[a-z]?\)?$/, "");
-  return title && title.split(/\s+/).length >= 3 ? title : null;
+
+  let t = text.trim();
+  if (t.includes("//")) t = t.slice(0, t.indexOf("//")).trim(); // "Authors Title // Venue"
+  let rest: string | null = null;
+  for (const authors of AUTHOR_LISTS) {
+    const m = authors.exec(t);
+    if (m && m[0].trim().length > 2) {
+      rest = t.slice(m[0].length);
+      break;
+    }
+  }
+  // Full names: "Sepp Hochreiter and Jürgen Schmidhuber. Long short-term memory."
+  if (rest === null) rest = t.split(TITLE_END).slice(1).join(". ");
+  // "Simpson, J. 1956, Physical Review, 104, 768": astronomy styles omit titles.
+  if (/^\d{4}[a-z]?,\s/.test(rest)) return null;
+
+  const title = rest
+    .replace(/^\(?\d{4}[a-z]?\)?[.,]?\s*/, "") // year after the authors
+    .split(TITLE_END)[0]
+    .replace(/^In\s+/, "")
+    .replace(/[.,]$/, "")
+    .replace(/,\s*\d+$/, "")
+    .trim();
+  return title.split(/\s+/).length >= 2 && /\p{L}/u.test(title) ? title : null;
 }
 
 /** The publication year of an entry: its last plausible 4-digit year. */

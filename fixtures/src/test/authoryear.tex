@@ -1,0 +1,33 @@
+% Test fixture: author-year citations without links, single column, a
+% bibliography with hanging indents (APA-like), and a section after it.
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{mathptmx}
+\usepackage[authoryear,round]{natbib}
+\title{Author-Year Citations Without Links}
+\author{Test Fixture}
+\date{}
+\begin{document}
+\maketitle
+\section{Introduction}
+%%FILLER:6%%
+Learning was linked to synapses early \citep{hebb}. %%FILLER:4%%
+\citet{tononi2004} proposed a measure, later refined \citep{tononi2016,berlyne}.
+%%FILLER:8%%
+\section{Discussion}
+%%FILLER:8%%
+As \citet{schulman} showed, %%FILLER:3%% The comparison with \citet{kingma} holds.
+%%FILLER:6%%
+\bibliographystyle{plainnat}
+\begin{thebibliography}{9}
+\bibitem[Berlyne(1966)]{berlyne} Berlyne, D.~E. (1966). Curiosity and exploration. \emph{Science}, 153(3731), 25--33.
+\bibitem[Hebb(1949)]{hebb} Hebb, D. (1949). \emph{The organization of behavior: A neuropsychological theory}. New York: Wiley.
+\bibitem[Kingma and Ba(2015)]{kingma} Kingma, D.~P., \& Ba, J. (2015). Adam: A method for stochastic optimization. In \emph{International Conference on Learning Representations}.
+\bibitem[Schulman et~al.(2017)]{schulman} Schulman, J., Wolski, F., Dhariwal, P., Radford, A., \& Klimov, O. (2017). Proximal policy optimization algorithms. \emph{arXiv preprint arXiv:1707.06347}.
+\bibitem[Tononi(2004)]{tononi2004} Tononi, G. (2004). An information integration theory of consciousness. \emph{BMC Neuroscience}, 5(1), 42.
+\bibitem[Tononi et~al.(2016)]{tononi2016} Tononi, G., Boly, M., Massimini, M., \& Koch, C. (2016). Integrated information theory: From consciousness to its physical substrate. \emph{Nature Reviews Neuroscience}, 17(7), 450--461.
+\end{thebibliography}
+\appendix
+\section{Appendix: Extra Material}
+%%FILLER:5%%
+\end{document}

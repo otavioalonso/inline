@@ -19,6 +19,8 @@ export type PdfLink = { rect: number[] } & (
 );
 
 export interface PageHost {
+  /** Citations found in the page's text, for PDFs without citation links. */
+  textCitations(page: PageView): Promise<PdfLink[]>;
   onLinkClick(page: PageView, link: PdfLink, el: HTMLElement): void;
   onLinkHover(page: PageView, link: PdfLink, el: HTMLElement, entering: boolean): void;
 }
@@ -81,7 +83,11 @@ export class PageView {
   }
 
   getLinks() {
-    return (this.links ??= this.page.getAnnotations().then((annots) =>
+    return (this.links ??= Promise.all([this.annotationLinks(), this.host.textCitations(this)]).then(([a, b]) => [...a, ...b]));
+  }
+
+  private annotationLinks() {
+    return this.page.getAnnotations().then((annots) =>
       annots.flatMap((a): PdfLink[] => {
         if (a.subtype !== "Link") return [];
         const rect = a.rect as number[];
@@ -91,7 +97,7 @@ export class PageView {
         if (a.dest) return [{ kind: "internal", rect, dest: a.dest }];
         return [];
       }),
-    ));
+    );
   }
 
   setScale(scale: number) {
@@ -133,6 +139,21 @@ export class PageView {
     canvas.className = "page-canvas";
     for (const layer of this.layers.slice(1)) copyCanvas(canvas, layer);
     await Promise.all(this.layers.map((layer) => this.fillLayer(layer)));
+  }
+
+  /**
+   * Frees the page's bitmaps (about 20 MB each at 2x density); it renders
+   * again when it next comes into view.
+   */
+  release() {
+    if (!this.renderedScale && !this.renderTask) return;
+    this.renderToken++;
+    this.renderTask?.cancel();
+    this.renderTask = undefined;
+    this.renderedScale = 0;
+    for (const layer of this.layers) {
+      layer.canvas.width = layer.canvas.height = 0;
+    }
   }
 
   /** Splits the page at `cutY` (PDF user space) and puts `panel` in the gap. */

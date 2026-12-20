@@ -14,6 +14,7 @@ export interface InlinePanelOptions {
 export class InlinePanel {
   readonly el = div("inline-panel");
   readonly body = div("inline-body");
+  private progress = div("inline-progress");
   private label = document.createElement("span");
   private title = document.createElement("span");
   private status = document.createElement("span");
@@ -25,6 +26,7 @@ export class InlinePanel {
     this.height = opts.height;
     this.el.style.height = "0px";
     this.setNotch(opts.notchX);
+    this.progress.hidden = true;
 
     const header = div("inline-header");
     this.label.className = "inline-label";
@@ -42,7 +44,7 @@ export class InlinePanel {
     // The notch sits above the panel's top edge, so clipping happens on an
     // inner element rather than on the panel itself.
     const clip = div("inline-clip");
-    clip.append(header, this.body, grip);
+    clip.append(header, this.progress, this.body, grip);
     this.el.append(clip);
   }
 
@@ -59,6 +61,12 @@ export class InlinePanel {
   setStatus(text: string, kind: "busy" | "ok" | "warn" = "ok") {
     this.status.textContent = text;
     this.status.dataset.kind = kind;
+  }
+
+  /** Download progress, 0 to 1; null hides the bar. */
+  setProgress(fraction: number | null) {
+    this.progress.hidden = fraction === null;
+    if (fraction !== null) this.progress.style.setProperty("--progress", String(Math.min(1, fraction)));
   }
 
   setActions(links: { label: string; href: string }[]) {

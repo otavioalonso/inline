@@ -41,6 +41,11 @@ export class DocumentView implements PageHost {
     root: this.el,
     rootMargin: "50% 0px",
   });
+  // Pages further than two screens away give their bitmaps back.
+  private keep = new IntersectionObserver((entries) => this.onLeave(entries), {
+    root: this.el,
+    rootMargin: "200% 0px",
+  });
   private ro = new ResizeObserver(() => this.fitWidth && this.applyScale(this.fitScale()));
 
   constructor(private opts: DocumentViewOptions) {
@@ -60,7 +65,10 @@ export class DocumentView implements PageHost {
     this.scale = this.fitScaleFor(pages[0].getViewport({ scale: 1 }).width);
     this.pages = pages.map((page, i) => new PageView(page, i, this, this.scale));
     this.pagesEl.replaceChildren(...this.pages.map((p) => p.el));
-    for (const p of this.pages) this.io.observe(p.el);
+    for (const p of this.pages) {
+      this.io.observe(p.el);
+      this.keep.observe(p.el);
+    }
     this.ro.observe(this.el);
     this.opts.onScaleChange?.(this.scale);
   }
@@ -91,12 +99,22 @@ export class DocumentView implements PageHost {
   destroy() {
     this.destroyed = true;
     this.io.disconnect();
+    this.keep.disconnect();
     this.ro.disconnect();
     this.open?.child?.destroy();
     void this.doc?.loadingTask.destroy();
   }
 
   // --- PageHost ---------------------------------------------------------------
+
+  async textCitations(page: PageView): Promise<PdfLink[]> {
+    if (!this.bib) return [];
+    const found = await this.bib.textCitations(page.index).catch((err) => {
+      console.warn(`citations on page ${page.index + 1}:`, err);
+      return [];
+    });
+    return found.map(({ rect, dest }) => ({ kind: "cite", rect, dest }));
+  }
 
   onLinkClick(page: PageView, link: PdfLink, el: HTMLElement) {
     clearTimeout(this.hoverTimer);
@@ -216,14 +234,22 @@ export class DocumentView implements PageHost {
     panel.body.replaceChildren(child.el);
     panel.setStatus(`Loading arXiv:${arxivId}…`, "busy");
     try {
-      // Fetched here rather than by pdf.js so that server errors are readable.
-      const res = await fetch(arxivPdfUrl(arxivId));
-      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
-      await child.load({ data: new Uint8Array(await res.arrayBuffer()) });
+      // Fetched here rather than by pdf.js so that server errors are readable
+      // and progress can be shown.
+      const data = await download(arxivPdfUrl(arxivId), (loaded, total) => {
+        if (!alive()) return;
+        panel.setProgress(total ? loaded / total : null);
+        panel.setStatus(`Downloading ${formatBytes(loaded)}${total ? ` of ${formatBytes(total)}` : ""}…`, "busy");
+      });
+      if (!alive()) return;
+      panel.setProgress(null);
+      panel.setStatus(`Opening arXiv:${arxivId}…`, "busy");
+      await child.load({ data });
       if (!alive()) return;
       panel.setStatus(`arXiv:${arxivId}`, "ok");
     } catch (err) {
       if (!alive()) return;
+      panel.setProgress(null);
       panel.setStatus("Download failed", "warn");
       const why = err instanceof Error ? err.message : String(err);
       panel.showMessage(`<p>Could not load arXiv:${escape(arxivId)}.</p><p class="muted">${escape(why)}</p>`);
@@ -279,6 +305,13 @@ export class DocumentView implements PageHost {
     }
   }
 
+  private onLeave(entries: IntersectionObserverEntry[]) {
+    for (const entry of entries) {
+      if (entry.isIntersecting) continue;
+      this.pages[Number((entry.target as HTMLElement).dataset.page) - 1]?.release();
+    }
+  }
+
   private async goTo(dest: string | unknown[]) {
     if (!this.doc) return;
     const explicit = typeof dest === "string" ? await this.doc.getDestination(dest) : dest;
@@ -290,6 +323,34 @@ export class DocumentView implements PageHost {
     const offset = kind?.name === "XYZ" && y != null ? page.offsetOf(y) : 0;
     this.el.scrollTo({ top: page.el.offsetTop + offset - 24, behavior: "smooth" });
   }
+}
+
+async function download(url: string, onProgress: (loaded: number, total: number) => void): Promise<Uint8Array> {
+  const res = await fetch(url);
+  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
+  const total = Number(res.headers.get("content-length")) || 0;
+  if (!res.body) return new Uint8Array(await res.arrayBuffer());
+  const chunks: Uint8Array[] = [];
+  let loaded = 0;
+  const reader = res.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    loaded += value.length;
+    onProgress(loaded, total);
+  }
+  const data = new Uint8Array(loaded);
+  let offset = 0;
+  for (const chunk of chunks) {
+    data.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return data;
+}
+
+function formatBytes(n: number) {
+  return n < 1e6 ? `${Math.round(n / 1e3)} kB` : `${(n / 1e6).toFixed(1)} MB`;
 }
 
 /** x of the citation's centre, which the panel's notch points at. */

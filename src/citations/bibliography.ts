@@ -1,11 +1,17 @@
-// Finds the bibliography entry a citation link points to.
+// Finds the bibliography entry a citation points to.
 //
-// LaTeX + hyperref (and so almost every arXiv PDF) turns \cite{key} into a
-// link to the named destination "cite.key", which sits some way above the
-// entry's first line. How far depends on the class and font size, so it is
-// measured per page column (see estimateRaise). An entry is then the lines
-// from its own first line down to the next entry's first line.
+// The reference list is parsed from the text layout (references.ts). LaTeX +
+// hyperref turns \cite{key} into a link to the named destination "cite.key",
+// placed a little above the entry's first line, so such a link maps to the
+// parsed entry starting just below it. PDFs without these links (Word,
+// converters, hyperref without links: about half of recent arXiv papers) get
+// their citations found in the text instead, as destinations "text:<index>".
+//
+// When the list cannot be parsed, an entry is cut out around its anchor
+// directly (extractNearAnchor).
 import type { PDFDocumentProxy } from "pdfjs-dist";
+import { layoutPage, type PageLayout } from "./layout";
+import { CitationIndex, parseReferences, type RefEntry, type References } from "./references";
 import { baseline, fontSize, joinLines, left, textItems } from "./text";
 
 export interface BibEntry {
@@ -18,6 +24,11 @@ export interface BibEntry {
   pageIndex: number;
 }
 
+export interface TextCitation {
+  rect: number[];
+  dest: string;
+}
+
 interface Anchor {
   name: string;
   pageIndex: number;
@@ -25,43 +36,7 @@ interface Anchor {
   y: number;
 }
 
-interface Line {
-  y: number;
-  x: number;
-  text: string;
-}
-
-function toLines(items: ReturnType<typeof textItems>): Line[] {
-  const lines = new Map<number, Line>();
-  for (const it of items) {
-    const y = Math.round(baseline(it));
-    const line = lines.get(y);
-    if (!line) lines.set(y, { y: baseline(it), x: left(it), text: it.str });
-    else if (left(it) < line.x) Object.assign(line, { x: left(it), text: it.str + line.text });
-    else line.text += it.str;
-  }
-  return [...lines.values()];
-}
-
-/**
- * How far above an entry's first baseline its anchor sits, as the median
- * over a column's anchors. An entry's first line is the closest one under the
- * anchor that starts with a "[n]" label or is not indented (bibliographies
- * indent continuation lines).
- */
-function estimateRaise(anchors: Anchor[], lines: Line[]): number {
-  const window = (a: Anchor) => lines.filter((l) => l.y <= a.y + 1 && l.y >= a.y - 40);
-  const near = anchors.flatMap(window);
-  if (!near.length) return 0;
-  const minX = Math.min(...near.map((l) => l.x));
-  const starts = (l: Line) => /^\s*\[[^\]]{1,12}\]/.test(l.text) || l.x <= minX + 1.5;
-  const offsets = anchors
-    .map((a) => window(a).filter(starts).sort((p, q) => q.y - p.y)[0])
-    .map((first, i) => (first ? anchors[i].y - first.y : null))
-    .filter((d): d is number => d !== null)
-    .sort((a, b) => a - b);
-  return offsets.length ? offsets[Math.floor(offsets.length / 2)] : 0;
-}
+const TEXT_DEST = "text:";
 
 export function isCitationDest(dest: unknown): dest is string {
   return typeof dest === "string" && dest.startsWith("cite.");
@@ -70,21 +45,149 @@ export function isCitationDest(dest: unknown): dest is string {
 export class Bibliography {
   private anchors?: Promise<Map<string, Anchor>>;
   private entries = new Map<string, Promise<BibEntry | null>>();
+  private layouts = new Map<number, Promise<PageLayout>>();
+  private refs?: Promise<References | null>;
+  private index?: Promise<CitationIndex | null>;
   private raises = new Map<string, number>();
+  private assignment?: Promise<Map<string, RefEntry>>;
 
-  constructor(private doc: PDFDocumentProxy) {}
+  constructor(readonly doc: PDFDocumentProxy) {}
 
-  entry(destName: string): Promise<BibEntry | null> {
-    let entry = this.entries.get(destName);
+  entry(dest: string): Promise<BibEntry | null> {
+    let entry = this.entries.get(dest);
     if (!entry) {
-      entry = this.extract(destName).catch((err) => {
-        console.warn(`bibliography entry ${destName}:`, err);
+      entry = (dest.startsWith(TEXT_DEST) ? this.textEntry(dest) : this.linkedEntry(dest)).catch((err) => {
+        console.warn(`bibliography entry ${dest}:`, err);
         return null;
       });
-      this.entries.set(destName, entry);
+      this.entries.set(dest, entry);
     }
     return entry;
   }
+
+  /**
+   * Citations found in a page's text. Empty for PDFs whose citations are
+   * links already, so the two never double up.
+   */
+  async textCitations(pageIndex: number): Promise<TextCitation[]> {
+    if ((await this.loadAnchors()).size) return [];
+    this.index ??= this.references().then((refs) => (refs ? new CitationIndex(refs) : null));
+    const index = await this.index;
+    if (!index) return [];
+    return index.scan(await this.layout(pageIndex)).map((c) => ({ rect: c.rect, dest: `${TEXT_DEST}${c.entry.index}` }));
+  }
+
+  /** The parsed reference list, if one was found. */
+  references() {
+    this.refs ??= parseReferences(this.doc.numPages, (i) => this.layout(i)).catch((err) => {
+      console.warn("reference list:", err);
+      return null;
+    });
+    return this.refs;
+  }
+
+  private layout(pageIndex: number) {
+    let layout = this.layouts.get(pageIndex);
+    if (!layout) {
+      layout = (async () => {
+        const page = await this.doc.getPage(pageIndex + 1);
+        return layoutPage(pageIndex, page.view, textItems(await page.getTextContent()));
+      })();
+      this.layouts.set(pageIndex, layout);
+    }
+    return layout;
+  }
+
+  private async textEntry(dest: string): Promise<BibEntry | null> {
+    const refs = await this.references();
+    const entry = refs?.entries.find((e) => e.index === Number(dest.slice(TEXT_DEST.length)));
+    return entry ? this.toBibEntry(entry, dest) : null;
+  }
+
+  private async linkedEntry(dest: string): Promise<BibEntry | null> {
+    const anchors = await this.loadAnchors();
+    const anchor = anchors.get(dest) ?? (await this.toAnchor(dest, await this.doc.getDestination(dest)));
+    if (!anchor) return null;
+    const entry = (await this.assignAnchors()).get(dest);
+    return entry ? this.toBibEntry(entry, dest) : this.extractNearAnchor(dest, anchor, anchors);
+  }
+
+  /**
+   * Matches every anchor to the parsed entry starting a little below it.
+   * The distance from anchor to entry is the same throughout a document, so
+   * it is taken as the most common distance among all candidate pairs, and
+   * each anchor gets the candidate closest to it. An anchor's x is only a
+   * tie-breaker: some classes put every anchor at the same x, whatever the
+   * column of its entry.
+   */
+  private assignAnchors() {
+    this.assignment ??= (async () => {
+      const result = new Map<string, RefEntry>();
+      const refs = await this.references();
+      if (!refs) return result;
+
+      type Option = { entry: RefEntry; distance: number; sameColumn: boolean };
+      const options = new Map<string, Option[]>();
+      const histogram = new Map<number, number>();
+      for (const anchor of (await this.loadAnchors()).values()) {
+        const layout = await this.layout(anchor.pageIndex);
+        const col = Math.max(0, layout.columns.findIndex(([a, b]) => anchor.x >= a - 2 && anchor.x < b));
+        const list: Option[] = [];
+        for (const entry of refs.entries) {
+          const first = entry.lines[0];
+          const distance = anchor.y - first.y;
+          // Anchors sit at most a few lines above their entry's first line.
+          if (first.pageIndex !== anchor.pageIndex || distance < -2 || distance > 3.5 * first.size) continue;
+          list.push({ entry, distance, sameColumn: first.col === col });
+          const bucket = Math.round(distance);
+          histogram.set(bucket, (histogram.get(bucket) ?? 0) + 1);
+        }
+        options.set(anchor.name, list);
+      }
+
+      let typical = 0;
+      let votes = 0;
+      for (const [bucket] of histogram) {
+        // Neighbouring buckets vote too: distances vary by a fraction of a point.
+        const v = (histogram.get(bucket - 1) ?? 0) + histogram.get(bucket)! + (histogram.get(bucket + 1) ?? 0);
+        if (v > votes) [typical, votes] = [bucket, v];
+      }
+      for (const [name, list] of options) {
+        const score = (o: Option) => Math.abs(o.distance - typical) - (o.sameColumn ? 1 : 0);
+        const best = list.sort((a, b) => score(a) - score(b))[0];
+        if (best && Math.abs(best.distance - typical) < 4) result.set(name, best.entry);
+      }
+      return result;
+    })();
+    return this.assignment;
+  }
+
+  private async toBibEntry(entry: RefEntry, dest: string): Promise<BibEntry> {
+    const urls: string[] = [];
+    const pages = [...new Set(entry.lines.map((l) => l.pageIndex))];
+    for (const pageIndex of pages) {
+      const annotations = await (await this.doc.getPage(pageIndex + 1)).getAnnotations();
+      for (const a of annotations) {
+        const url: string | undefined = a.url ?? a.unsafeUrl;
+        if (a.subtype !== "Link" || !url || urls.includes(url)) continue;
+        const [ax0, ay0, ax1, ay1] = a.rect as number[];
+        const [cx, cy] = [(ax0 + ax1) / 2, (ay0 + ay1) / 2];
+        const inside = entry.lines.some(
+          (l) => l.pageIndex === pageIndex && cx >= l.x0 - 2 && cx <= l.x1 + 2 && Math.abs(cy - (l.y + 0.3 * l.size)) < l.size,
+        );
+        if (inside) urls.push(url);
+      }
+    }
+    return {
+      key: dest.startsWith(TEXT_DEST) ? entry.label ?? String(entry.index + 1) : dest.slice("cite.".length),
+      label: entry.label,
+      text: entry.text,
+      urls,
+      pageIndex: entry.lines[0].pageIndex,
+    };
+  }
+
+  // --- Named destinations -----------------------------------------------------
 
   private loadAnchors() {
     this.anchors ??= (async () => {
@@ -112,11 +215,9 @@ export class Bibliography {
     return { name, pageIndex, x: x ?? 0, y };
   }
 
-  private async extract(destName: string): Promise<BibEntry | null> {
-    const anchors = await this.loadAnchors();
-    const anchor = anchors.get(destName) ?? (await this.toAnchor(destName, await this.doc.getDestination(destName)));
-    if (!anchor) return null;
+  // --- Fallback: cut the entry out around its anchor ---------------------------
 
+  private async extractNearAnchor(dest: string, anchor: Anchor, anchors: Map<string, Anchor>): Promise<BibEntry | null> {
     const page = await this.doc.getPage(anchor.pageIndex + 1);
     const [x0, , x1] = page.view;
     const items = textItems(await page.getTextContent()).filter((it) => it.str.length > 0);
@@ -164,11 +265,49 @@ export class Bibliography {
 
     const label = /^\[([^\]]{1,12})\]\s*/.exec(text);
     return {
-      key: destName.slice("cite.".length),
+      key: dest.slice("cite.".length),
       label: label?.[1],
       text: label ? text.slice(label[0].length) : text,
       urls,
       pageIndex: anchor.pageIndex,
     };
   }
+}
+
+interface AnchorLine {
+  y: number;
+  x: number;
+  text: string;
+}
+
+function toLines(items: ReturnType<typeof textItems>): AnchorLine[] {
+  const lines = new Map<number, AnchorLine>();
+  for (const it of items) {
+    const y = Math.round(baseline(it));
+    const line = lines.get(y);
+    if (!line) lines.set(y, { y: baseline(it), x: left(it), text: it.str });
+    else if (left(it) < line.x) Object.assign(line, { x: left(it), text: it.str + line.text });
+    else line.text += it.str;
+  }
+  return [...lines.values()];
+}
+
+/**
+ * How far above an entry's first baseline its anchor sits, as the median
+ * over a column's anchors. An entry's first line is the closest one under the
+ * anchor that starts with a "[n]" label or is not indented (bibliographies
+ * indent continuation lines).
+ */
+function estimateRaise(anchors: Anchor[], lines: AnchorLine[]): number {
+  const window = (a: Anchor) => lines.filter((l) => l.y <= a.y + 1 && l.y >= a.y - 40);
+  const near = anchors.flatMap(window);
+  if (!near.length) return 0;
+  const minX = Math.min(...near.map((l) => l.x));
+  const starts = (l: AnchorLine) => /^\s*\[[^\]]{1,12}\]/.test(l.text) || l.x <= minX + 1.5;
+  const offsets = anchors
+    .map((a) => window(a).filter(starts).sort((p, q) => q.y - p.y)[0])
+    .map((first, i) => (first ? anchors[i].y - first.y : null))
+    .filter((d): d is number => d !== null)
+    .sort((a, b) => a - b);
+  return offsets.length ? offsets[Math.floor(offsets.length / 2)] : 0;
 }

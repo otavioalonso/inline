@@ -1,6 +1,7 @@
 // Builds the fixture PDFs in fixtures/src with pdflatex.
 //   fixtures/src/demo.tex         -> public/samples/demo.pdf
 //   fixtures/src/<arxiv-id>.tex   -> fixtures/arxiv/<arxiv-id>.pdf
+//   fixtures/src/test/<name>.tex  -> fixtures/test/<name>.pdf  (for unit tests)
 // %%FILLER:n%% markers become n sentences of deterministic filler text.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -34,8 +35,13 @@ const filler = (n) => Array.from({ length: n }, sentence).join(" ");
 
 mkdirSync(join(root, "fixtures/arxiv"), { recursive: true });
 mkdirSync(join(root, "public/samples"), { recursive: true });
+mkdirSync(join(root, "fixtures/test"), { recursive: true });
 
-for (const file of readdirSync(srcDir).filter((f) => f.endsWith(".tex"))) {
+const sources = [
+  ...readdirSync(srcDir).filter((f) => f.endsWith(".tex")),
+  ...readdirSync(join(srcDir, "test")).map((f) => `test/${f}`),
+];
+for (const file of sources.filter((f) => f.endsWith(".tex"))) {
   seed = 42;
   const tex = readFileSync(join(srcDir, file), "utf8").replace(/%%FILLER:(\d+)%%/g, (_, n) => filler(Number(n)));
   const work = mkdtempSync(join(tmpdir(), "inline-fixture-"));
@@ -48,7 +54,11 @@ for (const file of readdirSync(srcDir).filter((f) => f.endsWith(".tex"))) {
       throw new Error(`pdflatex failed on ${file}; see ${join(work, "paper.log")}`, { cause: err });
     }
   }
-  const out = name === "demo" ? join(root, "public/samples/demo.pdf") : join(root, "fixtures/arxiv", `${name}.pdf`);
+  const out = file.startsWith("test/")
+    ? join(root, "fixtures/test", `${name}.pdf`)
+    : name === "demo"
+      ? join(root, "public/samples/demo.pdf")
+      : join(root, "fixtures/arxiv", `${name}.pdf`);
   copyFileSync(join(work, "paper.pdf"), out);
   rmSync(work, { recursive: true, force: true });
   console.log(`built ${out.slice(root.length + 1)}`);

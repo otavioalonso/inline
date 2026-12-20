@@ -250,6 +250,14 @@ button:hover,
   background: transparent;
   border-color: transparent;
 }
+.inline-progress {
+  flex: none;
+  height: 2px;
+  background: linear-gradient(to right, var(--accent) calc(var(--progress, 0) * 100%), transparent 0);
+}
+.inline-progress[hidden] {
+  display: none;
+}
 .inline-body {
   flex: 1;
   min-height: 0;

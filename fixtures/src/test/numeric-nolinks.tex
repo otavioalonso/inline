@@ -1,0 +1,37 @@
+% Test fixture: numeric citations without hyperref links (as from Word or
+% converters), two columns, citations grouped and as ranges.
+\documentclass[10pt,twocolumn]{article}
+\usepackage[margin=0.75in]{geometry}
+\usepackage{mathptmx}
+\title{Numeric Citations Without Links}
+\author{Test Fixture}
+\date{}
+\begin{document}
+\maketitle
+\section{Introduction}
+%%FILLER:6%%
+Lattices were studied first~\cite{lattice}. %%FILLER:4%%
+Several works~\cite{margins,vaswani} followed, and a range [4--6] covers the rest.
+%%FILLER:8%%
+
+%%FILLER:8%%
+\section{Method}
+%%FILLER:8%%
+Typesetting follows~\cite{knuth}. %%FILLER:6%%
+
+%%FILLER:9%%
+\section{Results}
+%%FILLER:9%%
+We compare with~\cite{he} and~\cite{kingma}. %%FILLER:5%%
+
+%%FILLER:9%%
+\begin{thebibliography}{9}
+\bibitem{lattice} A.~Author and B.~Writer. Lattice methods for inline reading. arXiv:9912.00001, 2024.
+\bibitem{margins} C.~Scribe. Margin notes considered helpful. arXiv:9912.00002, 2025.
+\bibitem{vaswani} A.~Vaswani, N.~Shazeer, N.~Parmar, J.~Uszkoreit, L.~Jones, A.~N. Gomez, {\L}.~Kaiser, and I.~Polosukhin. Attention is all you need. In \emph{Advances in Neural Information Processing Systems}, 2017.
+\bibitem{he} K.~He, X.~Zhang, S.~Ren, and J.~Sun. Deep residual learning for image recognition. In \emph{CVPR}, 2016.
+\bibitem{kingma} D.~P. Kingma and J.~Ba. Adam: A method for stochastic optimization. In \emph{ICLR}, 2015.
+\bibitem{maldacena} J.~Maldacena. The large {N} limit of superconformal field theories and supergravity. \emph{Adv. Theor. Math. Phys.}, 2:231--252, 1998.
+\bibitem{knuth} D.~E. Knuth. \emph{The {\TeX}book}. Addison-Wesley, 1984.
+\end{thebibliography}
+\end{document}
