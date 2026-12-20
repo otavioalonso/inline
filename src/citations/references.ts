@@ -21,7 +21,7 @@ export interface RefEntry {
 
 export interface References {
   entries: RefEntry[];
-  style: "bracket" | "number" | "hanging" | "spacing";
+  style: "bracket" | "number" | "plain" | "hanging" | "spacing";
   /** The list's first line. */
   start: Line;
   /** The line that ended the list, and why. */
@@ -38,7 +38,10 @@ const END =
   /^(?:[\dIVXA-Z]{1,4}[.:]?\s+)?(?:appendix|appendices|supplementary|supplemental|acknowledg|author\s+contributions?|checklist|broader\s+impact|ethics\s+statement|limitations)\b/i;
 /** An all-capitals section heading: "A LARGE LANGUAGE MODELS STILL NEED UPDATES". */
 const CAPS_HEADING = /^(?:[A-Z]|\d+)(?:\.\d+)*\.?\s+[\p{Lu}\d][\p{Lu}\d\s:,'’-]{8,}$/u;
-const BRACKET_LABEL = /^\s*\[(\d{1,4})\]\s*/;
+// Labels may follow a stray punctuation run: ", [15] M. V. Polyakov".
+const BRACKET_LABEL = /^[\s,.;]*\[(\d{1,4})\]\s*/;
+/** Numbers without brackets or dot, as some revtex setups print them: "1 A. G. Riess". */
+const PLAIN_LABEL = /^\s*(\d{1,4})\s+(?=\p{Lu})/u;
 const NUMBER_LABEL = /^\s*(\d{1,3})[.)]\s*(?=\S)/;
 
 /** Where a reference list starts: a line of a page's layout. */
@@ -98,7 +101,7 @@ export async function parseReferences(
 
   const { groups, style } = split(lines);
   const entries: RefEntry[] = [];
-  for (const group of groups) entries.push(makeEntry(group, entries.length, entries[entries.length - 1]));
+  for (const group of groups) entries.push(makeEntry(group, entries.length, entries[entries.length - 1], style === "plain"));
   return { entries: entries.filter((e) => e.text.length > 10), style, start: lines[0], end };
 }
 
@@ -114,15 +117,17 @@ async function findHeading(numPages: number, layout: (i: number) => Promise<Page
   return null;
 }
 
-/** The last "[1]" line that a "[2]" line follows closely. */
+/** The last "[1]" (else "1 ") line that a "[2]" ("2 ") line follows closely. */
 async function findFirstLabel(numPages: number, layout: (i: number) => Promise<PageLayout>): Promise<ListStart | null> {
-  for (let i = numPages - 1; i >= 0; i--) {
-    const lines = (await layout(i)).lines;
-    const next = i + 1 < numPages ? (await layout(i + 1)).lines : [];
-    for (let j = lines.length - 1; j >= 0; j--) {
-      if (BRACKET_LABEL.exec(lines[j].text)?.[1] !== "1") continue;
-      const after = [...lines.slice(j + 1), ...next].slice(0, 20);
-      if (after.some((l) => BRACKET_LABEL.exec(l.text)?.[1] === "2")) return { pageIndex: i, index: j };
+  for (const label of [BRACKET_LABEL, PLAIN_LABEL]) {
+    for (let i = numPages - 1; i >= 0; i--) {
+      const lines = (await layout(i)).lines;
+      const next = i + 1 < numPages ? (await layout(i + 1)).lines : [];
+      for (let j = lines.length - 1; j >= 0; j--) {
+        if (label.exec(lines[j].text)?.[1] !== "1") continue;
+        const after = [...lines.slice(j + 1), ...next].slice(0, 20);
+        if (after.some((l) => label.exec(l.text)?.[1] === "2")) return { pageIndex: i, index: j };
+      }
     }
   }
   return null;
@@ -137,6 +142,11 @@ function split(lines: Line[]): { groups: Line[][]; style: References["style"] } 
   if (number >= 2 && startsAtOne(NUMBER_LABEL)) {
     const groups = splitByLabel(lines, NUMBER_LABEL);
     if (groups.length >= 2) return { groups, style: "number" };
+  }
+  const plain = lines.filter((l) => PLAIN_LABEL.test(l.text)).length;
+  if (plain >= 3 && startsAtOne(PLAIN_LABEL)) {
+    const groups = splitByLabel(lines, PLAIN_LABEL);
+    if (groups.length >= 3) return { groups, style: "plain" };
   }
 
   // Hanging indent: entries start at the column's left edge, continuation
@@ -205,9 +215,9 @@ function splitWhere(lines: Line[], starts: (line: Line, prev: Line | undefined) 
   return groups;
 }
 
-function makeEntry(lines: Line[], index: number, prev?: RefEntry): RefEntry {
+function makeEntry(lines: Line[], index: number, prev?: RefEntry, plainLabels = false): RefEntry {
   let text = joinText(lines.map((l) => l.text));
-  const labelMatch = BRACKET_LABEL.exec(text) ?? NUMBER_LABEL.exec(text);
+  const labelMatch = BRACKET_LABEL.exec(text) ?? NUMBER_LABEL.exec(text) ?? (plainLabels ? PLAIN_LABEL.exec(text) : null);
   const label = labelMatch?.[1];
   if (labelMatch) text = text.slice(labelMatch[0].length);
   // "—. 2021, MNRAS, 505, 3866": same authors as the entry before.

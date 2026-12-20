@@ -305,6 +305,18 @@ button:hover,
   pointer-events: none;
 }
 
+.cite-tooltip-detail {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #3c3f45;
+}
+.cite-tooltip-detail.ok {
+  color: var(--accent);
+}
+.cite-tooltip-detail.muted {
+  color: var(--muted);
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);

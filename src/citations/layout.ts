@@ -72,12 +72,18 @@ export function layoutPage(pageIndex: number, view: number[], allItems: TextItem
     const row = Math.round(baseline(it) / 2);
     firstRight.set(row, Math.min(firstRight.get(row) ?? Infinity, Math.round(left(it))));
   }
-  const margins = new Map<number, number>();
-  for (const x of firstRight.values()) margins.set(x, (margins.get(x) ?? 0) + 1);
-  const aligned = Math.max(0, ...margins.values());
+  // Rows starting at the most common x, give or take 1.5 points.
+  const starts = [...firstRight.values()];
+  const aligned = Math.max(0, ...starts.map((x) => starts.filter((y) => Math.abs(y - x) <= 1.5).length));
+  // A real right column starts most of its rows at its margin; runs that
+  // merely begin right of the middle (a bold year, a centred equation) do not.
+  const marginShare = firstRight.size ? aligned / firstRight.size : 0;
+  // A short right column (the end of a paper) still counts.
   const twoColumns =
     leftChars > 0.15 * total &&
-    rightChars > 0.15 * total &&
+    rightChars > 0.05 * total &&
+    aligned >= 4 &&
+    marginShare >= 0.3 &&
     (crossing < 0.25 * rows.size || switches <= 6 || aligned >= Math.max(6, 0.15 * rows.size));
   const columns: [number, number][] = twoColumns ? [[x0, mid], [mid, x1]] : [[x0, x1]];
 

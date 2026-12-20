@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { layoutPage, type Line, type PageLayout } from "./layout";
-import { CitationIndex, firstSurname, type RefEntry } from "./references";
+import { CitationIndex, firstSurname, parseReferences, type RefEntry } from "./references";
 
 describe("firstSurname", () => {
   it.each([
@@ -72,5 +72,64 @@ describe("collaborations", () => {
   it("names the collaboration as first author", () => {
     expect(firstSurname("Planck Collaboration, Aghanim, N., Akrami, Y., et al. 2020, A&A, 641, A6")).toBe("planck");
     expect(firstSurname("DESI Collaboration et al. 2025, Phys. Rev. D, 112, 083515")).toBe("desi");
+  });
+});
+
+describe("parseReferences on synthetic pages", () => {
+  /** A one-column page of text runs, one per line, 12 points apart unless a y is given. */
+  function pageOf(lines: (string | [string, number] | [string, number, number])[], top = 700): PageLayout {
+    const items = lines.map((line, i) => {
+      const [str, x, y] = typeof line === "string" ? [line, 72, undefined] : line;
+      return { str, dir: "ltr", width: str.length * 5, height: 10, transform: [10, 0, 0, 10, x, y ?? top - 12 * i], fontName: "f", hasEOL: false };
+    });
+    return layoutPage(0, [0, 0, 612, 792], items);
+  }
+  const parse = (page: PageLayout) => parseReferences(1, async () => page);
+
+  it("finds a plainly numbered list without a heading", async () => {
+    const refs = await parse(
+      pageOf([
+        "We thank the referee for comments that improved this paper.",
+        "1 A. G. Riess et al., Astron. J. 116, 1009 (1998).",
+        "2 S. Perlmutter et al., Astrophys. J. 517, 565 (1999).",
+        "3 N. Aghanim et al. (Planck), Astron. Astrophys. 641,",
+        ["A6 (2020), arXiv:1807.06209.", 84],
+      ]),
+    );
+    expect(refs?.style).toBe("plain");
+    expect(refs?.entries.map((e) => `${e.label} ${e.surname}`)).toEqual(["1 riess", "2 perlmutter", "3 aghanim"]);
+    expect(refs?.entries[2].text).toContain("641, A6 (2020)");
+  });
+
+  it("finds a bracketed list without a heading (revtex)", async () => {
+    const refs = await parse(
+      pageOf([
+        "and the results are consistent with earlier measurements.",
+        "[1] M. Bartelmann and P. Schneider, Phys. Rep. 340, 291",
+        ["(2001), arXiv:astro-ph/9912508.", 84],
+        "[2] W. Hu and T. Okamoto, Astrophys. J. 574, 566 (2002).",
+      ]),
+    );
+    expect(refs?.style).toBe("bracket");
+    expect(refs?.entries.map((e) => e.label)).toEqual(["1", "2"]);
+  });
+
+  it("keeps a bare number ending an entry, but drops a page number", async () => {
+    const refs = await parse(
+      pageOf([
+        "References",
+        "Klypin, A., Yepes, G., Gottlöber, S., et al. 2016, MNRAS, 457,",
+        ["4340", 84],
+        "Krumholz, M. R. & Tan, J. C. 2007, ApJ, 654, 304",
+        "Kuhlen, M., Strigari, L. E., Zentner, A. R., et al. 2012,",
+        ["Physics of the Dark Universe, 1, 50", 84],
+        ["12", 300, 30], // page number, in the bottom margin
+      ]),
+    );
+    expect(refs?.entries.map((e) => e.text)).toEqual([
+      "Klypin, A., Yepes, G., Gottlöber, S., et al. 2016, MNRAS, 457, 4340",
+      "Krumholz, M. R. & Tan, J. C. 2007, ApJ, 654, 304",
+      "Kuhlen, M., Strigari, L. E., Zentner, A. R., et al. 2012, Physics of the Dark Universe, 1, 50",
+    ]);
   });
 });

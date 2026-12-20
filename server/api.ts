@@ -5,6 +5,7 @@
 //   GET /api/resolve/title?q=<title>[&year=<cited year>]
 //                                    {arxivId, title} | {arxivId: null}  via the arXiv search API
 //   GET /api/resolve/doi?doi=<doi>   {arxivId, title} | {arxivId: null}  via INSPIRE-HEP, then Semantic Scholar
+//   GET /api/title?arxiv=<id>         {title} | {title: null}  via INSPIRE-HEP, then the arXiv API
 //   GET /api/resolve/journal?j=<INSPIRE journal>&v=<volume>&p=<page>[&y=<year>][&b=<bibcode>,…]
 //                                    {arxivId, title} | {arxivId: null}  via INSPIRE-HEP, then the
 //                                    NASA ADS link gateway for the candidate bibcodes (no token needed)
@@ -98,8 +99,9 @@ export function createApi(root: string) {
 
   // INSPIRE allows 15 requests per 5 seconds; stay well below.
   let inspireChain: Promise<unknown> = Promise.resolve();
-  function inspireSearch(query: string): Promise<InspireHit[]> {
-    const url = `https://inspirehep.net/api/literature?size=5&fields=arxiv_eprints,titles,publication_info&q=${encodeURIComponent(query)}`;
+  function inspireSearch(query: string, size = 5): Promise<InspireHit[]> {
+    const fields = "arxiv_eprints,titles,publication_info,first_author";
+    const url = `https://inspirehep.net/api/literature?size=${size}&fields=${fields}&q=${encodeURIComponent(query)}`;
     const run = inspireChain.then(() => fetch(url, { headers: { "User-Agent": USER_AGENT, Accept: "application/json" } }));
     inspireChain = run.catch(() => undefined).then(() => new Promise((r) => setTimeout(r, 400)));
     return run.then(async (res) => {
@@ -111,54 +113,95 @@ export function createApi(root: string) {
   const fromInspire = (hit: InspireHit | undefined) =>
     hit?.arxiv_eprints?.[0] ? { arxivId: hit.arxiv_eprints[0].value, title: hit.titles?.[0]?.title } : null;
 
-  // The ADS link gateway redirects a bibcode to its arXiv page, if it has one.
+  // The ADS link gateway redirects a bibcode to its arXiv page if it has one,
+  // to the publisher if it exists without one, and answers 404 otherwise.
   let adsChain: Promise<unknown> = Promise.resolve();
-  function adsEprint(bibcode: string): Promise<string | null> {
+  function adsEprint(bibcode: string): Promise<{ arxivId: string | null; exists: boolean }> {
     const url = `https://ui.adsabs.harvard.edu/link_gateway/${encodeURIComponent(bibcode)}/EPRINT_HTML`;
     const run = adsChain.then(() => fetch(url, { redirect: "manual", headers: { "User-Agent": USER_AGENT } }));
     adsChain = run.catch(() => undefined).then(() => new Promise((r) => setTimeout(r, 300)));
     return run.then((res) => {
       const location = res.headers.get("location") ?? "";
-      if (res.status >= 300 && res.status < 400) return /arxiv\.org\/abs\/(.+?)(?:v\d+)?$/.exec(location)?.[1] ?? null;
-      if (res.status === 404) return null;
+      if (res.status >= 300 && res.status < 400) {
+        return { arxivId: /arxiv\.org\/abs\/(.+?)(?:v\d+)?$/.exec(location)?.[1] ?? null, exists: true };
+      }
+      if (res.status === 404) return { arxivId: null, exists: false };
       throw new HttpError(502, `ADS answered ${res.status}`);
     });
   }
 
-  function resolveJournal(journal: string, volume: string, page: string, year: number | null, bibcodes: string[]) {
-    return cached(`journal:${journal},${volume},${page},${year ?? ""},${bibcodes.join(",")}`, async () => {
-      // JCAP and JHEP number volumes by month, so the year tells them apart.
-      const byYear = year && /^(JCAP|JHEP)$/.test(journal) ? ` and jy ${year}` : "";
-      const hits = await inspireSearch(`j ${journal},${volume},${page}${byYear}`);
-      // Several hits: prefer the one published in the cited year.
-      const hit =
-        hits.length > 1 && year ? (hits.find((h) => h.publication_info?.some((p) => p.year === year)) ?? hits[0]) : hits[0];
+  function resolveJournal(
+    journal: string,
+    volume: string,
+    page: string,
+    year: number | null,
+    bibcodes: string[],
+    surname: string | null,
+  ) {
+    // "journal2": results now carry bibcodes that exist without an eprint.
+    const key = `journal2:${journal},${volume},${page},${year ?? ""},${bibcodes.join(",")},${surname ?? ""}`;
+    return cached(key, async () => {
+      let hit: InspireHit | undefined;
+      const monthly = /^(JCAP|JHEP)$/.test(journal);
+      if (monthly && /^(19|20)\d\d$/.test(volume)) {
+        // "JCAP 2021, 020": the volume is the month, which the reference
+        // omits. Ask for all twelve and pick by first author.
+        const months = Array.from({ length: 12 }, (_, i) => `j ${journal},${String(i + 1).padStart(2, "0")},${page}`);
+        const hits = await inspireSearch(`(${months.join(" or ")}) and jy ${volume}`, 12);
+        hit = surname ? hits.find((h) => normalizeName(h.first_author?.last_name ?? "").startsWith(surname)) : undefined;
+        if (!hit && hits.length === 1) hit = hits[0];
+      } else {
+        // JCAP and JHEP number volumes by month, so the year tells them apart.
+        const byYear = year && monthly ? ` and jy ${year}` : "";
+        const hits = await inspireSearch(`j ${journal},${volume},${page}${byYear}`);
+        // Several hits: prefer the one published in the cited year.
+        hit = hits.length > 1 && year ? (hits.find((h) => h.publication_info?.some((p) => p.year === year)) ?? hits[0]) : hits[0];
+      }
       const found = fromInspire(hit);
       if (found) return found;
       // INSPIRE holds less of astronomy than ADS does.
       for (const bibcode of bibcodes.slice(0, 3)) {
-        const arxivId = await adsEprint(bibcode);
-        if (arxivId) return { arxivId, bibcode };
+        const { arxivId, exists } = await adsEprint(bibcode);
+        // A bibcode that exists without an eprint still gives an ADS page to link to.
+        if (exists) return { arxivId, bibcode };
       }
       return { arxivId: null };
     });
   }
 
-  function resolveDoi(doi: string) {
-    return cached(`doi:${doi.toLowerCase()}`, async () => {
-      const inspire = fromInspire((await inspireSearch(`doi ${doi}`))[0]);
-      if (inspire) return inspire;
-      const res = await fetch(
-        `https://api.semanticscholar.org/graph/v1/paper/DOI:${encodeURIComponent(doi)}?fields=title,externalIds`,
-        { headers: { "User-Agent": USER_AGENT } },
-      );
-      if (res.status === 404) return { arxivId: null };
-      // 429 is common without an API key; do not cache it.
-      if (!res.ok) throw new HttpError(502, `Semantic Scholar answered ${res.status}`);
-      const data = (await res.json()) as { title?: string; externalIds?: { ArXiv?: string } };
-      return { arxivId: data.externalIds?.ArXiv ?? null, title: data.title };
+  function arxivTitle(id: string) {
+    return cached(`arxiv-title:${id}`, async () => {
+      const hit = (await inspireSearch(`arxiv:${id}`))[0];
+      if (hit?.titles?.[0]) return { title: hit.titles[0].title };
+      const res = await arxivApiFetch(`https://export.arxiv.org/api/query?id_list=${encodeURIComponent(id)}`);
+      const xml = res.ok ? await res.text() : "";
+      const title = /<entry>[\s\S]*?<title>([\s\S]*?)<\/title>/.exec(xml)?.[1]?.replace(/\s+/g, " ").trim();
+      return { title: title ?? null };
     });
   }
+
+  async function resolveDoi(doi: string): Promise<{ arxivId: string | null; title?: string }> {
+    const key = doi.toLowerCase();
+    const inspire = await cached(`doi-inspire:${key}`, async () => fromInspire((await inspireSearch(`doi ${doi}`))[0]) ?? { arxivId: null });
+    if (inspire.arxivId) return inspire;
+    try {
+      return await cached(`doi-s2:${key}`, async () => {
+        const res = await fetch(
+          `https://api.semanticscholar.org/graph/v1/paper/DOI:${encodeURIComponent(doi)}?fields=title,externalIds`,
+          { headers: { "User-Agent": USER_AGENT } },
+        );
+        if (res.status === 404) return { arxivId: null };
+        // 429 is common without an API key: not cached, and not an error to
+        // the client since INSPIRE already answered.
+        if (!res.ok) throw new HttpError(502, `Semantic Scholar answered ${res.status}`);
+        const data = (await res.json()) as { title?: string; externalIds?: { ArXiv?: string } };
+        return { arxivId: data.externalIds?.ArXiv ?? null, title: data.title };
+      });
+    } catch {
+      return { arxivId: null };
+    }
+  }
+
 
   return async function api(req: IncomingMessage, res: ServerResponse, next: Next) {
     const url = new URL(req.url ?? "/", "http://localhost");
@@ -176,13 +219,19 @@ export function createApi(root: string) {
         const year = Number(url.searchParams.get("year")) || null;
         return json(res, await resolveTitle(url.searchParams.get("q") ?? "", year));
       }
+      if (url.pathname === "/api/title") {
+        const id = url.searchParams.get("arxiv") ?? "";
+        if (!ARXIV_ID.test(id)) throw new HttpError(400, `not an arXiv id: ${id}`);
+        return json(res, await arxivTitle(id));
+      }
       if (url.pathname === "/api/resolve/doi") return json(res, await resolveDoi(url.searchParams.get("doi") ?? ""));
       if (url.pathname === "/api/resolve/journal") {
         const q = url.searchParams;
         const [journal, volume, page] = [q.get("j"), q.get("v"), q.get("p")];
         if (!journal || !volume || !page) throw new HttpError(400, "j, v and p are required");
         const bibcodes = (q.get("b") ?? "").split(",").filter((b) => /^\d{4}.{14}[A-Z]$/.test(b));
-        return json(res, await resolveJournal(journal, volume, page, Number(q.get("y")) || null, bibcodes));
+        const surname = q.get("s") ? normalizeName(q.get("s")!) : null;
+        return json(res, await resolveJournal(journal, volume, page, Number(q.get("y")) || null, bibcodes, surname));
       }
       next();
     } catch (err) {
@@ -193,7 +242,13 @@ export function createApi(root: string) {
   };
 }
 
+/** Lower case, no diacritics, for comparing surnames. */
+function normalizeName(name: string) {
+  return name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
 interface InspireHit {
+  first_author?: { last_name?: string };
   arxiv_eprints?: { value: string }[];
   titles?: { title: string }[];
   publication_info?: { year?: number }[];

@@ -24,8 +24,14 @@ Open the printed URL. The demo paper loads by default. You can also:
 - link to `?arxiv=<id>` or `?url=<pdf-url>`
 
 Keys: <kbd>Esc</kbd> closes the innermost panel, <kbd>+</kbd> / <kbd>−</kbd>
-zoom, <kbd>0</kbd> fits the width. Hovering a citation previews its entry;
-the grip at a panel's bottom edge resizes it.
+zoom, <kbd>0</kbd> fits the width. The grip at a panel's bottom edge resizes
+it.
+
+Hovering a citation previews its reference and looks it up: the preview then
+names the paper it resolves to ("→ Median statistics and the Hubble constant ·
+arXiv:1105.5206"), which matters for astronomy references that give only
+journal, volume and page. The lookup is kept, so clicking afterwards opens at
+once. A reference published but not on arXiv links to its NASA ADS page.
 
 ## How it works
 
@@ -85,8 +91,11 @@ first author's surname and year.
 2. an arxiv.org link inside the entry
 3. a DOI, looked up on INSPIRE-HEP, then Semantic Scholar
 4. a journal reference (`src/citations/journal.ts`): "ApJ, 648, 956",
-   "Phys. Rev. D 112, 103514 (2025)", "JCAP 09 (2025) 057" and the like, in
-   about 45 astronomy and physics journals. Looked up with INSPIRE-HEP's
+   "Phys. Rev. D 112, 103514 (2025)", "JCAP 09 (2025) 057", "ApJ 1997, 490,
+   493" and the like, in about 50 astronomy and physics journals, names
+   abbreviated or written out in any case. JCAP and JHEP references giving a
+   year instead of the month ("JCAP 2021, 020") are found by asking for all
+   twelve months and matching the first author. Looked up with INSPIRE-HEP's
    journal search; failing that, as NASA ADS bibcodes built from year,
    journal, volume, page and first-author initial ("2022ApJ...934L...7R"),
    which ADS's public link gateway maps to arXiv without a token.
@@ -115,16 +124,27 @@ entries show the reference with Google Scholar and arXiv search links.
 | 2612.26464 (Weyl potential, revtex) | [n] | 69 | 64 | id |
 | 2612.25803 (He reionization, revtex) | [n] | 54 | 51 | id |
 | 2612.25715 (velocity aberration, AAS) | author-year | 77 | 57 | DOI |
-| 2112.04510 (Riess et al. 2022, AAS) | author-year | 170 | 114 | journal |
+| 2112.04510 (Riess et al. 2022, AAS) | author-year | 170 | 134 | journal |
 | astro-ph/0501171 (Eisenstein et al. 2005, no links) | author-year | 123 | 93 | journal |
 
 What remains is mostly not on arXiv: papers before 1992 (Leavitt 1912,
 Einstein 1916, Sunyaev & Zeldovich 1972), books, software, conference
 proceedings, "in preparation".
 
-Every reference list of 24 papers (the above, eight more astro-ph.CO
-including Planck 2018 and DESI DR2, and ten from other fields) now parses
-completely. Below, how the cited entries of twelve of them could be looked up
+The papers above were used to develop the reader. Twelve further
+astro-ph.CO papers, measured first untouched and then after fixing what they
+showed (an MDPI list, plainly numbered revtex lists, lower-case journal
+names, JCAP by year):
+
+| | Cited references | Resolved to arXiv |
+| --- | --- | --- |
+| Before | 925 | 745 (81%) |
+| After | 925 | 811 (88%) |
+
+Every reference list of 36 papers now parses completely: 24 astro-ph.CO
+(the 19 above, Planck 2018, DESI DR2 and three more) and 12 others (five
+well-known machine-learning papers, seven from a January 2024 sample across
+arXiv). Below, how the cited entries of twelve of them could be looked up
 without the network. "How found" is links for hyperref PDFs, text for the
 others.
 
@@ -158,7 +178,8 @@ headers, so PDFs and lookups go through the dev server:
 | `GET /api/arxiv/<id>.pdf` | serves `fixtures/arxiv/`, then `.cache/arxiv/`, then downloads from arxiv.org and caches |
 | `GET /api/resolve/title?q=` | arXiv API title search, rate-limited to one call per 3 s |
 | `GET /api/resolve/doi?doi=` | DOI lookup: INSPIRE-HEP, then Semantic Scholar |
-| `GET /api/resolve/journal?j=&v=&p=&y=&b=` | journal reference: INSPIRE-HEP, then the ADS link gateway for candidate bibcodes |
+| `GET /api/title?arxiv=` | a paper's title, for hover previews (INSPIRE-HEP, then the arXiv API) |
+| `GET /api/resolve/journal?j=&v=&p=&y=&b=&s=` | journal reference: INSPIRE-HEP, then the ADS link gateway for candidate bibcodes |
 
 Lookups are cached in `.cache/resolve.json`. `npm run build` produces a static
 site without these routes; deploying needs an equivalent proxy (for example a
@@ -186,13 +207,12 @@ entries taken from real papers, and the reference reader on the fixtures.
 - Superscript citations (common in Word and in medicine) are not detected.
 - In text mode, link boxes are placed by character count within each text
   run, so they can be a few pixels off.
-- JCAP references giving a year instead of the month volume ("JCAP 2021,
-  020") cannot be looked up by journal.
 - ADS bibcodes need the right first-author initial; references starting with
   a collaboration member rather than the collaboration can miss.
 - Titles with hyphenated words ("Pre-training") can miss in arXiv search;
   a phrase query would fix that.
 - DOIs that INSPIRE lacks fall back to Semantic Scholar, which rate-limits
-  unauthenticated clients.
-- Opening a panel scrolls for a full-height panel even when lookup fails and
-  the panel then shrinks to a short message.
+  unauthenticated clients; a refusal there counts as "not found".
+- A panel opened before its lookup finishes starts at full height, and shrinks
+  if the reference turns out not to be on arXiv. After a hover preview it opens
+  at the right size.

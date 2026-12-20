@@ -33,6 +33,22 @@ describe("findJournalRef", () => {
     ["Weinberg, S., Rev. Mod. Phys. 61, 1 (1989)", "Rev.Mod.Phys. 61 1 1989"],
     ["Abdalla E., et al., 2022, JHEAp, 34, 49; Nature Astronomy, 1, 0121", "JHEAp 34 49"],
     ["Bucciantini N., 2017, Nature Astronomy, 1, 0121", "Nature Astron. 1 0121"],
+    // Year first (MDPI, ACS)
+    ["45. Navarro, J.F.; Frenk, C.S.; White, S.D.M. ApJ 1997, 490, 493.", "Astrophys.J. 490 493 1997"],
+    ["Gil-Marín, H.; Wagner, C.; Fragkoudi, F.; Jimenez, R.; Verde, L. JCAP 2012, 02, 047.", "JCAP 02 047 2012"],
+    ["Bernardeau, F.; Colombi, S.; Gaztañaga, E.; Scoccimarro, R. Phys. Rep. 2002, 367, 1.", "Phys.Rept. 367 1 2002"],
+    ["Gitti, M., Brighenti, F., & McNamara, B. R. 2012, Advances in Astronomy, 2012, 950641", "Adv.Astron. 2012 950641"],
+    // JCAP by year and month
+    ["X. Fang, E. Krause, T. Eifler, and N. MacCrann, Journal of Cosmology and Astroparticle Physics 2020 (05), 010.", "JCAP 05 010 2020"],
+    // Names in lower case, or hyphenated across lines
+    ["Neyrinck, M. C. 2008, Monthly notices of the royal astronomical society, 386, 2101", "Mon.Not.Roy.Astron.Soc. 386 2101"],
+    ["Hamaus, N., Sutter, P., & Wandelt, B. D. 2014, Physical review letters, 112, 251302", "Phys.Rev.Lett. 112 251302"],
+    ["Sefusatti, E., Crocce, M., Scoccimarro, R., & Couchman, H. M. P. 2016, MN- RAS, 460, 3624", "Mon.Not.Roy.Astron.Soc. 460 3624"],
+    // More journals
+    ["J. S. Schwinger, Phys. Rev. 82, 664 (1951).", "Phys.Rev. 82 664 1951"],
+    ["Contarini, S., Verza, G., & Pisani, A. 2026, The Astronomy and Astrophysics Review, 34, 1", "Astron.Astrophys.Rev. 34 1"],
+    ["Potter, D., Stadel, J., & Teyssier, R. 2017, CompAC, 4, 2", "Comput.Astrophys.Cosmol. 4 2"],
+    ["J. Gaite, Phys. Usp. 56, 919 (2013).", "Phys.Usp. 56 919 2013"],
     // Nothing to look up
     ["Leavitt, H. S., & Pickering, E. C. 1912, Harvard College Observatory Circular, 173, 1", null],
     ["A. Mesinger and S.R. Furlanetto, Lyα emitters during the early stages of reionization 386 (2008) 199", null],

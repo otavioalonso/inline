@@ -3,7 +3,7 @@
 // DocumentView for the cited paper, so panels nest.
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { Bibliography, type BibEntry } from "../citations/bibliography";
-import { findArxivUrl, resolveEntry } from "../citations/resolve";
+import { findArxivUrl, resolveEntry, type Resolution } from "../citations/resolve";
 import { textItems } from "../citations/text";
 import { arxivPdfUrl, openPdf, type PdfSource } from "../pdf";
 import { computeCut } from "./cut";
@@ -36,6 +36,10 @@ export class DocumentView implements PageHost {
   private open?: OpenPanel;
   private panelHeight?: number;
   private hoverTimer?: number;
+  /** Lookups per citation destination, shared by hover previews and panels. */
+  private resolutions = new Map<string, Promise<Resolution | null>>();
+  /** The lookups that have finished, to open panels at the right size at once. */
+  private settled = new Map<string, Resolution | null>();
   private destroyed = false;
   private io = new IntersectionObserver((entries) => this.onIntersect(entries), {
     root: this.el,
@@ -136,8 +140,32 @@ export class DocumentView implements PageHost {
     const bib = this.bib;
     this.hoverTimer = window.setTimeout(async () => {
       const entry = await bib.entry(link.dest);
-      if (entry && el.matches(":hover")) showTooltip(el, entry.label ? `[${entry.label}] ${entry.text}` : entry.text);
+      if (!entry || !el.matches(":hover")) return;
+      const text = entry.label ? `[${entry.label}] ${entry.text}` : entry.text;
+      // Astronomy references seldom name the paper: look it up and show it.
+      showTooltip(el, text, { text: "Looking up…", kind: "muted" });
+      const res = await this.resolution(link.dest);
+      if (!el.matches(":hover") || this.open?.link === link) return;
+      showTooltip(el, text, describe(res));
+      // An id in the reference gives no title; fetch it to name the paper.
+      if (res?.status === "found" && !res.title) {
+        const title = await arxivTitle(res.arxivId);
+        if (title && el.matches(":hover") && this.open?.link !== link) {
+          showTooltip(el, text, describe({ ...res, title }));
+        }
+      }
     }, 300);
+  }
+
+  /** The (cached) lookup of the paper a citation destination refers to. */
+  private resolution(dest: string): Promise<Resolution | null> {
+    let res = this.resolutions.get(dest);
+    if (!res) {
+      res = this.bib!.entry(dest).then((entry) => (entry ? resolveEntry(entry) : null));
+      res.then((r) => this.settled.set(dest, r), () => this.resolutions.delete(dest));
+      this.resolutions.set(dest, res);
+    }
+    return res;
   }
 
   // --- Inline panels ------------------------------------------------------------
@@ -161,9 +189,13 @@ export class DocumentView implements PageHost {
       } else await this.close(true, true);
     }
 
-    const height = this.panelHeight ?? Math.round(Math.min(900, Math.max(240, this.el.clientHeight * 0.62)));
+    // When the lookup already finished without an arXiv paper (say, from a
+    // hover preview), open small: the panel will hold a short message.
+    const full = this.panelHeight ?? Math.round(Math.min(900, Math.max(240, this.el.clientHeight * 0.62)));
+    const known = dest !== null && this.settled.has(dest) ? this.settled.get(dest) : undefined;
+    const height = known === null || (known && known.status !== "found") ? Math.min(full, 160) : full;
     const panel = new InlinePanel({
-      height,
+      height: full,
       notchX: notchX(page, link),
       onClose: () => void this.close(true),
       onResize: (h) => (this.panelHeight = h),
@@ -205,29 +237,38 @@ export class DocumentView implements PageHost {
     }
 
     let arxivId: string;
+    let bibcode: string | undefined;
     if (entry) {
       panel.setStatus("Looking up arXiv…", "busy");
-      const res = await resolveEntry(entry);
+      const res = (await this.resolution(dest!)) ?? { status: "not-found" as const, tried: [] };
       if (!alive()) return;
       if (res.status !== "found") {
         panel.setStatus(res.status === "error" ? "Lookup failed" : "Not on arXiv", "warn");
         const q = encodeURIComponent(entry.text.slice(0, 300));
         panel.setActions([
+          ...(res.bibcode ? [{ label: "ADS ↗", href: adsUrl(res.bibcode) }] : []),
           { label: "Scholar ↗", href: `https://scholar.google.com/scholar?q=${q}` },
           { label: "arXiv search ↗", href: `https://arxiv.org/search/?searchtype=all&query=${q}` },
         ]);
         const tried = res.tried.length ? `<p class="muted">Tried ${escape(res.tried.join(", "))}.</p>` : "";
         const why = res.status === "error" ? `<p class="muted">${escape(res.message)}</p>` : "";
-        panel.showMessage(`<p>No arXiv version found for this reference.</p>${tried}${why}`);
+        const headline = res.bibcode
+          ? `<p>Published (<a href="${adsUrl(res.bibcode)}" target="_blank" rel="noopener">${escape(res.bibcode)}</a> on ADS), but not on arXiv.</p>`
+          : "<p>No arXiv version found for this reference.</p>";
+        panel.showMessage(`${headline}${tried}${why}`);
         return;
       }
       arxivId = res.arxivId;
+      bibcode = res.bibcode;
     } else {
       arxivId = findArxivUrl([url!])!;
     }
 
     panel.setStatus(`arXiv:${arxivId}`, "ok");
-    panel.setActions([{ label: "abs ↗", href: `https://arxiv.org/abs/${arxivId}` }]);
+    panel.setActions([
+      { label: "abs ↗", href: `https://arxiv.org/abs/${arxivId}` },
+      ...(bibcode ? [{ label: "ADS ↗", href: adsUrl(bibcode) }] : []),
+    ]);
     const child = new DocumentView({ depth: this.opts.depth + 1 });
     open.child = child;
     // In the DOM before loading, so the first layout fits the panel's width.
@@ -351,6 +392,32 @@ async function download(url: string, onProgress: (loaded: number, total: number)
 
 function formatBytes(n: number) {
   return n < 1e6 ? `${Math.round(n / 1e3)} kB` : `${(n / 1e6).toFixed(1)} MB`;
+}
+
+const titles = new Map<string, Promise<string | null>>();
+
+/** A paper's title by arXiv id, cached. */
+function arxivTitle(id: string): Promise<string | null> {
+  let title = titles.get(id);
+  if (!title) {
+    title = fetch(`${import.meta.env.BASE_URL}api/title?arxiv=${encodeURIComponent(id)}`)
+      .then((r) => (r.ok ? r.json() : { title: null }))
+      .then((b: { title?: string | null }) => b.title ?? null)
+      .catch(() => null);
+    titles.set(id, title);
+  }
+  return title;
+}
+
+function adsUrl(bibcode: string) {
+  return `https://ui.adsabs.harvard.edu/abs/${encodeURIComponent(bibcode)}/abstract`;
+}
+
+/** The hover preview's second line: what the citation resolves to. */
+function describe(res: Resolution | null): { text: string; kind: "ok" | "muted" } {
+  if (res?.status === "found") return { text: `→ ${res.title ? `${res.title} · ` : ""}arXiv:${res.arxivId}`, kind: "ok" };
+  if (res?.bibcode) return { text: `Not on arXiv (${res.bibcode} on ADS)`, kind: "muted" };
+  return { text: res?.status === "error" ? "Lookup failed" : "Not on arXiv", kind: "muted" };
 }
 
 /** x of the citation's centre, which the panel's notch points at. */

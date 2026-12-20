@@ -5,9 +5,9 @@ import { adsBibcode, findJournalRef } from "./journal";
 import { firstSurname } from "./references";
 
 export type Resolution =
-  | { status: "found"; arxivId: string; via: "id" | "link" | "doi" | "journal" | "title"; title?: string }
-  | { status: "not-found"; tried: string[] }
-  | { status: "error"; message: string; tried: string[] };
+  | { status: "found"; arxivId: string; via: "id" | "link" | "doi" | "journal" | "title"; title?: string; bibcode?: string }
+  | { status: "not-found"; tried: string[]; bibcode?: string }
+  | { status: "error"; message: string; tried: string[]; bibcode?: string };
 
 const OLD_ARCHIVES =
   "astro-ph|cond-mat|gr-qc|hep-ex|hep-lat|hep-ph|hep-th|math-ph|nlin|nucl-ex|nucl-th|physics|quant-ph|math|cs|q-bio|q-fin|stat|chao-dyn|solv-int|patt-sol|adap-org|comp-gas|cmp-lg|alg-geom|dg-ga|funct-an|q-alg|mtrl-th|supr-con|acc-phys|ao-sci|atom-ph|bayes-an|chem-ph|plasm-ph";
@@ -148,16 +148,23 @@ export async function resolveEntry(entry: BibEntry): Promise<Resolution> {
 
   const tried: string[] = [];
   let failure: string | null = null;
+  // Whether any service answered: a lookup that some service answered "no"
+  // to is "not found", not an error, whatever the others did.
+  let answered = false;
+  // An ADS bibcode confirmed to exist, for linking even without an arXiv version.
+  let bibcode: string | undefined;
   const year = findYear(entry.text);
   const lookup = async (kind: "doi" | "journal" | "title", label: string, params: Record<string, string>) => {
     tried.push(`${kind} “${label}”`);
     const res = await fetch(`${import.meta.env.BASE_URL}api/resolve/${kind}?${new URLSearchParams(params)}`);
-    const body = (await res.json()) as { arxivId?: string | null; title?: string; error?: string };
+    const body = (await res.json()) as { arxivId?: string | null; title?: string; bibcode?: string; error?: string };
     if (!res.ok || body.error) {
       failure = body.error ?? `HTTP ${res.status}`;
       return null;
     }
-    return body.arxivId ? { arxivId: body.arxivId, title: body.title } : null;
+    answered = true;
+    bibcode ??= body.bibcode;
+    return body.arxivId ? { arxivId: body.arxivId, title: body.title, bibcode: body.bibcode } : null;
   };
 
   const doi = findDoi(entry.text, entry.urls);
@@ -169,6 +176,8 @@ export async function resolveEntry(entry: BibEntry): Promise<Resolution> {
   const ref = findJournalRef(entry.text);
   if (ref) {
     const params: Record<string, string> = { j: ref.journal, v: ref.volume, p: ref.page };
+    const surname = firstSurname(entry.text);
+    if (surname) params.s = surname;
     const refYear = ref.year ?? findFirstYear(entry.text);
     if (refYear) {
       params.y = String(refYear);
@@ -185,5 +194,5 @@ export async function resolveEntry(entry: BibEntry): Promise<Resolution> {
     const hit = await lookup("title", title, year ? { q: title, year: String(year) } : { q: title });
     if (hit) return { status: "found", via: "title", ...hit };
   }
-  return failure ? { status: "error", message: failure, tried } : { status: "not-found", tried };
+  return failure && !answered ? { status: "error", message: failure, tried, bibcode } : { status: "not-found", tried, bibcode };
 }

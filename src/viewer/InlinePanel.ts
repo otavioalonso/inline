@@ -15,6 +15,8 @@ export class InlinePanel {
   readonly el = div("inline-panel");
   readonly body = div("inline-body");
   private progress = div("inline-progress");
+  private header!: HTMLDivElement;
+  private grip!: HTMLDivElement;
   private label = document.createElement("span");
   private title = document.createElement("span");
   private status = document.createElement("span");
@@ -28,7 +30,7 @@ export class InlinePanel {
     this.setNotch(opts.notchX);
     this.progress.hidden = true;
 
-    const header = div("inline-header");
+    const header = (this.header = div("inline-header"));
     this.label.className = "inline-label";
     this.title.className = "inline-title";
     this.status.className = "inline-status";
@@ -37,7 +39,7 @@ export class InlinePanel {
     close.classList.add("inline-close");
     header.append(this.label, this.title, this.status, this.actions, close);
 
-    const grip = div("inline-resize");
+    const grip = (this.grip = div("inline-resize"));
     grip.title = "Drag to resize";
     grip.addEventListener("pointerdown", (e) => this.startResize(e, grip));
 
@@ -87,8 +89,9 @@ export class InlinePanel {
     const msg = div("inline-message");
     msg.innerHTML = html;
     this.body.replaceChildren(msg);
-    const chrome = this.el.offsetHeight - this.body.offsetHeight;
-    void this.animate(Math.min(this.height, chrome + msg.scrollHeight + 8));
+    // Measured from the fixed parts: the panel may still be growing.
+    const chrome = this.header.offsetHeight + this.grip.offsetHeight + 4; // 4: top and bottom borders
+    void this.animate(Math.min(this.height, chrome + msg.scrollHeight));
   }
 
   /**
