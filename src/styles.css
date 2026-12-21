@@ -205,6 +205,31 @@ button:hover,
 .pdf-link:hover {
   background: rgb(76 155 255 / 0.18);
 }
+.pdf-link.flash {
+  animation: flash 1.4s ease-out;
+}
+@keyframes flash {
+  0%, 30% {
+    background: rgb(255 140 0 / 0.6);
+    outline: 2px solid rgb(255 140 0);
+  }
+}
+.inline-stepper {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.inline-stepper button {
+  padding: 0 6px;
+  line-height: 16px;
+  background: transparent;
+  border-color: transparent;
+}
+.cite-tooltip-detail {
+  white-space: pre-line;
+}
 .pdf-link-cite.active {
   background: rgb(76 155 255 / 0.3);
   outline: 1px solid rgb(76 155 255 / 0.8);

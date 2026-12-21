@@ -29,6 +29,7 @@ export class InlinePanel {
   private title = document.createElement("span");
   private status = document.createElement("span");
   private actions = div("inline-actions");
+  private stepper = div("inline-stepper");
   private height: number;
   private animation?: { frame: number; done(): void };
 
@@ -45,7 +46,7 @@ export class InlinePanel {
     this.title.addEventListener("click", () => header.classList.toggle("expanded"));
     const close = button("×", "Close (Esc)", () => opts.onClose());
     close.classList.add("inline-close");
-    header.append(this.label, this.title, this.status, this.actions, close);
+    header.append(this.label, this.title, this.stepper, this.status, this.actions, close);
 
     const grip = (this.grip = div("inline-resize"));
     grip.title = "Drag to resize";
@@ -77,6 +78,19 @@ export class InlinePanel {
   setProgress(fraction: number | null) {
     this.progress.hidden = fraction === null;
     if (fraction !== null) this.progress.style.setProperty("--progress", String(Math.min(1, fraction)));
+  }
+
+  /**
+   * "‹ 2 of 5 ›": steps through the places in the document citing the same
+   * reference. Hidden when `total` is 1.
+   */
+  setStepper(index: number, total: number, step: (by: 1 | -1) => void) {
+    if (total < 2) return void this.stepper.replaceChildren();
+    const arrow = (text: string, by: 1 | -1, title: string) => button(text, title, () => step(by));
+    const count = document.createElement("span");
+    count.textContent = `${index + 1} of ${total}`;
+    count.title = "Places in this paper citing this reference";
+    this.stepper.replaceChildren(arrow("‹", -1, "Previous place citing it"), count, arrow("›", 1, "Next place citing it"));
   }
 
   /** Links (`href`) open in a new tab; others run `onClick`. */

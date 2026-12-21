@@ -6,11 +6,11 @@ import { Bibliography, type BibEntry } from "../citations/bibliography";
 import { findArxivUrl, resolveEntry, type Resolution } from "../citations/resolve";
 import { rectOf, setTextMeasure } from "../citations/layout";
 import { textItems } from "../citations/text";
-import { backend } from "../backend";
+import { backend, type PaperInfo } from "../backend";
 import { openPdf, type PdfSource } from "../pdf";
 import { computeCut } from "./cut";
 import { InlinePanel } from "./InlinePanel";
-import { paperCard } from "./paperCard";
+import { cleanTex, metaLine, paperCard } from "./paperCard";
 import { div, PageView, type PageHost, type PdfLink } from "./PageView";
 import { hideTooltip, showTooltip } from "./tooltip";
 
@@ -294,12 +294,10 @@ export class DocumentView implements PageHost {
       const res = await this.resolution(link.dest);
       if (!el.matches(":hover") || this.open?.link === link) return;
       showTooltip(el, text, describe(res));
-      // An id in the reference gives no title; fetch it to name the paper.
-      if (res?.status === "found" && !res.title) {
-        const title = await arxivTitle(res.arxivId);
-        if (title && el.matches(":hover") && this.open?.link !== link) {
-          showTooltip(el, text, describe({ ...res, title }));
-        }
+      // Then title, authors, year and citations of the paper it resolved to.
+      if (res?.status === "found") {
+        const info = await paperInfo(res.arxivId);
+        if (info && el.matches(":hover") && this.open?.link !== link) showTooltip(el, text, describe(res, info));
       }
     }, 300);
   }
@@ -371,6 +369,32 @@ export class DocumentView implements PageHost {
     if (target.kind === "internal") void this.fillInternal(open, target.dest, await textUnder(page, link.rect));
     else void this.fill(open, dest, target.kind === "url" ? target.url : null);
     await opened;
+  }
+
+  /**
+   * "‹ 2 of 5 ›" in a citation's panel: the places in this document citing
+   * the same reference, in reading order. Stepping scrolls there and flashes it.
+   */
+  private async showOccurrences(open: OpenPanel, dest: string) {
+    const found = await Promise.all(
+      this.pages.map(async (page) => (await page.getLinks()).filter((l) => l.kind === "cite" && l.dest === dest).map((link) => ({ page, link }))),
+    );
+    // Reading order: page, then column, then top to bottom.
+    const column = (o: { page: PageView; link: PdfLink }) => (o.link.rect[0] < (o.page.page.view[0] + o.page.page.view[2]) / 2 ? 0 : 1);
+    const top = (o: { link: PdfLink }) => Math.max(o.link.rect[1], o.link.rect[3]);
+    const places = found.flat().sort((a, b) => a.page.index - b.page.index || column(a) - column(b) || top(b) - top(a));
+    let index = Math.max(0, places.findIndex((o) => o.link === open.link));
+    const update = () =>
+      open.panel.setStepper(index, places.length, (by) => {
+        index = (index + by + places.length) % places.length;
+        const { page, link } = places[index];
+        const y = page.el.offsetTop + page.offsetOf(top({ link }));
+        this.el.scrollTo({ top: y - this.el.clientHeight / 3, behavior: "smooth" });
+        // After the scroll, once the page is drawn there.
+        setTimeout(() => page.flashLink(link), 450);
+        update();
+      });
+    if (this.open === open) update();
   }
 
   /** A panel onto this same document, at a figure, equation or section. */
@@ -455,6 +479,7 @@ export class DocumentView implements PageHost {
       entry = (await this.bib!.entry(dest)) ?? null;
       if (!alive()) return;
       panel.setEntry(entry, dest.slice("cite.".length));
+      void this.showOccurrences(open, dest);
       if (!entry) {
         panel.setStatus("Entry not found", "warn");
         panel.showMessage("<p>This citation points to a destination the bibliography reader could not make sense of.</p>");
@@ -496,6 +521,21 @@ export class DocumentView implements PageHost {
     const openMain = this.opts.onOpenArxiv;
     panel.setActions([
       ...(openMain ? [{ label: "Open ↗", title: "Open as the main document (Back returns here)", onClick: () => openMain(arxivId) }] : []),
+      {
+        label: "BibTeX",
+        title: "Copy this paper's BibTeX",
+        onClick: (el: HTMLElement) => {
+          el.textContent = "Copying…";
+          backend
+            .bibtex(arxivId)
+            .then(copyText)
+            .then(
+              () => (el.textContent = "Copied ✓"),
+              () => (el.textContent = "BibTeX failed"),
+            )
+            .finally(() => setTimeout(() => (el.textContent = "BibTeX"), 1800));
+        },
+      },
       { label: "abs ↗", href: `https://arxiv.org/abs/${arxivId}` },
       ...(bibcode ? [{ label: "ADS ↗", href: adsUrl(bibcode) }] : []),
     ]);
@@ -630,19 +670,30 @@ function formatBytes(n: number) {
   return n < 1e6 ? `${Math.round(n / 1e3)} kB` : `${(n / 1e6).toFixed(1)} MB`;
 }
 
-const titles = new Map<string, Promise<string | null>>();
+const infos = new Map<string, Promise<PaperInfo | null>>();
 
-/** A paper's title by arXiv id, cached. */
-function arxivTitle(id: string): Promise<string | null> {
-  let title = titles.get(id);
-  if (!title) {
-    title = backend
-      .paperInfo(id)
-      .then((info) => info.title)
-      .catch(() => null);
-    titles.set(id, title);
+/** What is known about an arXiv paper, cached; null when the lookup fails. */
+function paperInfo(id: string): Promise<PaperInfo | null> {
+  let info = infos.get(id);
+  if (!info) {
+    info = backend.paperInfo(id).catch(() => null);
+    infos.set(id, info);
   }
-  return title;
+  return info;
+}
+
+async function copyText(text: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    // Older browsers, or no clipboard permission: the legacy way.
+    const area = document.createElement("textarea");
+    area.value = text;
+    document.body.append(area);
+    area.select();
+    document.execCommand("copy");
+    area.remove();
+  }
 }
 
 type DestKind = "figure" | "table" | "equation" | "section" | "other";
@@ -709,8 +760,12 @@ function adsUrl(bibcode: string) {
 }
 
 /** The hover preview's second line: what the citation resolves to. */
-function describe(res: Resolution | null): { text: string; kind: "ok" | "muted" } {
-  if (res?.status === "found") return { text: `→ ${res.title ? `${res.title} · ` : ""}arXiv:${res.arxivId}`, kind: "ok" };
+function describe(res: Resolution | null, info?: PaperInfo): { text: string; kind: "ok" | "muted" } {
+  if (res?.status === "found") {
+    const title = info?.title ?? res.title;
+    const first = `→ ${title ? `${cleanTex(title)} · ` : ""}arXiv:${res.arxivId}`;
+    return { text: info ? `${first}\n${metaLine(info)}` : first, kind: "ok" };
+  }
   if (res?.bibcode) return { text: `Not on arXiv (${res.bibcode} on ADS)`, kind: "muted" };
   return { text: res?.status === "error" ? "Lookup failed" : "Not on arXiv", kind: "muted" };
 }

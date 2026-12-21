@@ -3,11 +3,31 @@
 Read cited papers without leaving the one you are reading. Click a citation
 and the page splits open below that line, showing the cited paper inline, in
 the spirit of Adobe Brackets' inline editors. Citations inside the inline
-paper open the same way, so panels nest.
+paper open the same way, so panels nest. Figures, equations and sections the
+text refers to open inline too.
 
 ![A citation opened inline](docs/screenshot.png)
 
 ## Running it
+
+### As a browser extension (for everyday reading)
+
+```bash
+npm install
+```
+
+```bash
+npm run extension
+```
+
+In Chrome (or Edge, Brave), open `chrome://extensions`, turn on Developer
+mode, choose "Load unpacked" and pick the `dist-extension` folder. From then
+on, any arxiv.org PDF link (`arxiv.org/pdf/…`) opens in Inline; the toolbar
+button opens it empty. No server is needed: the extension's pages call arXiv,
+INSPIRE-HEP and NASA ADS themselves, and keep lookups in local storage. The
+"PDF ↗" link in Inline's toolbar opens arXiv's own PDF, without redirecting.
+
+### As a local web app (for development)
 
 ```bash
 npm install
@@ -23,15 +43,30 @@ Open the printed URL. The demo paper loads by default. You can also:
 - open a local file, or drop one onto the page
 - link to `?arxiv=<id>` or `?url=<pdf-url>`
 
-Keys: <kbd>Esc</kbd> closes the innermost panel, <kbd>+</kbd> / <kbd>−</kbd>
-zoom, <kbd>0</kbd> fits the width. The grip at a panel's bottom edge resizes
-it.
+### Using it
 
-Hovering a citation previews its reference and looks it up: the preview then
-names the paper it resolves to ("→ Median statistics and the Hubble constant ·
-arXiv:1105.5206"), which matters for astronomy references that give only
-journal, volume and page. The lookup is kept, so clicking afterwards opens at
-once. A reference published but not on arXiv links to its NASA ADS page.
+- **Citations.** Click one to open the cited paper under the line. The panel
+  shows its title, authors, year, journal, INSPIRE citation count and abstract
+  at once; the PDF loads below. Panel actions: **Open ↗** makes it the main
+  document (Back returns to the citing paper, at the same place), **BibTeX**
+  copies its BibTeX (INSPIRE's when INSPIRE has the paper), **abs ↗** and
+  **ADS ↗** link out. **‹ 2 of 5 ›** steps through the other places in the
+  paper citing the same reference.
+- **Hover** a citation to see its reference and the paper it resolves to,
+  with year and citations ("→ Median statistics and the Hubble constant ·
+  arXiv:1105.5206 ⏎ Gang Chen et al. · 2011 · 160 citations"). Astronomy
+  references often give only journal, volume and page, so this is the quick
+  way to know what is cited. The lookup is kept: clicking afterwards is instant.
+- **Figures, equations, sections.** "Fig. 3", "Eq. (12)", "Section 4.2" open
+  a panel onto that place of the same paper: an equation in a small panel, a
+  figure with its caption in a tall one. **Go to ↓** jumps there instead.
+- **Find**: <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>F</kbd>, then <kbd>Enter</kbd> /
+  <kbd>Shift</kbd>+<kbd>Enter</kbd>; searches all pages.
+- **Back and forward** (toolbar ‹ ›, or the browser's) return to the exact
+  place, also after "Open ↗" and "Go to ↓", and after reloading.
+- <kbd>Esc</kbd> closes the innermost panel, <kbd>+</kbd> / <kbd>−</kbd> zoom,
+  <kbd>0</kbd> fits the width. The grip at a panel's bottom edge resizes it.
+- A reference published but not on arXiv links to its NASA ADS page.
 
 ## How it works
 
@@ -170,20 +205,31 @@ Title search, run end to end: Attention resolved 9 of 18 title-only entries,
 BERT 23 of 44, every match checked correct. Most misses are papers that are
 not on arXiv (LSTM, GloVe, ImageNet, Penn Treebank, SemEval tasks).
 
-**Server** (`server/api.ts`, mounted by `vite.config.ts`). arXiv sends no CORS
-headers, so PDFs and lookups go through the dev server:
+**Lookups** (`src/backend/lookup.ts`): the arXiv, INSPIRE-HEP, ADS and
+Semantic Scholar calls, rate-limited per service, behind an injected fetch
+and cache. `src/backend/index.ts` picks how they run. In the extension, in
+the page itself. On the dev server, behind these routes (`server/api.ts`),
+since a web page may not call services without CORS headers:
 
 | Route | Purpose |
 | --- | --- |
 | `GET /api/arxiv/<id>.pdf` | serves `fixtures/arxiv/`, then `.cache/arxiv/`, then downloads from arxiv.org and caches |
 | `GET /api/resolve/title?q=` | arXiv API title search, rate-limited to one call per 3 s |
 | `GET /api/resolve/doi?doi=` | DOI lookup: INSPIRE-HEP, then Semantic Scholar |
-| `GET /api/title?arxiv=` | a paper's title, for hover previews (INSPIRE-HEP, then the arXiv API) |
 | `GET /api/resolve/journal?j=&v=&p=&y=&b=&s=` | journal reference: INSPIRE-HEP, then the ADS link gateway for candidate bibcodes |
+| `GET /api/paper?arxiv=` | title, authors, abstract, year, journal and citation count (INSPIRE-HEP, then the arXiv API) |
+| `GET /api/bibtex?arxiv=` | BibTeX (INSPIRE-HEP, else built from arXiv's record) |
 
-Lookups are cached in `.cache/resolve.json`. `npm run build` produces a static
-site without these routes; deploying needs an equivalent proxy (for example a
-small worker).
+The dev server caches lookups in `.cache/resolve.json`. `npm run build`
+produces a static site without these routes; the extension is the way to use
+Inline without a server.
+
+**Inline figures and equations** (`DocumentView.fillInternal`). An internal
+link opens a panel holding a second view of the same document (sharing the
+loaded PDF), scrolled to the target: equations centred; figures and tables
+above their caption when hyperref put the target at the caption (no hypcap),
+else from the top. Titles use the number under the link, which can differ
+from hyperref's counter ("equation.2.1" printed "(1)").
 
 ## Test documents
 
@@ -205,8 +251,15 @@ entries taken from real papers, and the reference reader on the fixtures.
 ## Known limits and next steps
 
 - Superscript citations (common in Word and in medicine) are not detected.
-- In text mode, link boxes are placed by character count within each text
-  run, so they can be a few pixels off.
+- Character positions inside a text run (search highlights, text-mode link
+  boxes) are measured in a generic serif font, so they can be slightly off in
+  other fonts.
+- Figure and equation references in PDFs without links ("Fig. 3" in a Word
+  paper) are not detected.
+- Citation counts are INSPIRE's, which counts citations from the literature it
+  indexes (thorough for cosmology, partial for astronomy at large).
+- The extension is built and tested for Chromium browsers; Firefox would need
+  its own manifest.
 - ADS bibcodes need the right first-author initial; references starting with
   a collaboration member rather than the collaboration can miss.
 - Titles with hyphenated words ("Pre-training") can miss in arXiv search;

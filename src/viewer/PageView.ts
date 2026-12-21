@@ -214,6 +214,18 @@ export class PageView {
     );
   }
 
+  /** Briefly flashes a link's box, to show where it is. */
+  flashLink(link: PdfLink) {
+    for (const layer of this.layers) {
+      for (const a of layer.links.children) {
+        if ((a as LinkElement).link !== link) continue;
+        a.classList.remove("flash");
+        void (a as HTMLElement).offsetWidth; // restart the animation
+        a.classList.add("flash");
+      }
+    }
+  }
+
   /** Highlights the link whose panel is open; survives re-renders. */
   setActiveLink(link: PdfLink | undefined) {
     this.activeLink = link;
