@@ -37,7 +37,9 @@ const scrollMemory = new Map<Folder, number>();
 export class ListingView {
   readonly el = div("listing");
   private head = div("listing-head");
-  private tabs = div("listing-folders");
+  /** The folder switch: shown in the toolbar (see main.ts), so it never scrolls away. */
+  readonly tabs = div("listing-folders");
+  private toTop = document.createElement("button");
   private status = div("listing-status");
   private cards = div("listing-cards");
   private more = div("listing-more");
@@ -60,11 +62,26 @@ export class ListingView {
     private opts: ListingOptions,
   ) {
     this.el.tabIndex = -1;
-    this.head.append(this.tabs, this.status);
-    this.el.append(this.head, this.cards, this.more, this.toast);
+    this.head.append(this.status);
+    // Back to the top, once a screen or so down.
+    this.toTop.type = "button";
+    this.toTop.className = "to-top";
+    this.toTop.textContent = "↑";
+    this.toTop.title = "Back to the top";
+    this.toTop.setAttribute("aria-label", "Back to the top");
+    this.toTop.hidden = true;
+    this.toTop.addEventListener("click", () => this.el.scrollTo({ top: 0, behavior: "smooth" }));
+    this.el.append(this.head, this.cards, this.more, this.toast, this.toTop);
     this.toast.hidden = true;
     this.io.observe(this.more);
-    this.el.addEventListener("scroll", () => scrollMemory.set(this.folder, this.el.scrollTop), { passive: true });
+    this.el.addEventListener(
+      "scroll",
+      () => {
+        scrollMemory.set(this.folder, this.el.scrollTop);
+        this.toTop.hidden = this.el.scrollTop < this.el.clientHeight * 0.8;
+      },
+      { passive: true },
+    );
     this.offChange = onLibraryChange(() => {
       void this.renderTabs();
       // Moves made elsewhere (another device, through sync): reconcile.
@@ -186,8 +203,10 @@ export class ListingView {
         b.className = `listing-folder${folder === this.folder ? " active" : ""}`;
         b.title = title;
         b.dataset.folder = folder;
-        b.innerHTML = `<span class="label"></span> <span class="count"></span>`;
-        b.querySelector(".label")!.textContent = folder === "dismissed" ? `← ${label}` : folder === "saved" ? `${label} →` : label;
+        // Long labels, with the swipe direction; on phones, short ones (CSS picks).
+        b.innerHTML = `<span class="label long"></span><span class="label short"></span> <span class="count"></span>`;
+        b.querySelector(".long")!.textContent = folder === "dismissed" ? `← ${label}` : folder === "saved" ? `${label} →` : label;
+        b.querySelector(".short")!.textContent = folder === "dismissed" ? "✕" : folder === "saved" ? "★" : label;
         b.querySelector(".count")!.textContent = String(n[folder]);
         b.addEventListener("click", () => folder !== this.folder && this.opts.onFolder(folder));
         return b;

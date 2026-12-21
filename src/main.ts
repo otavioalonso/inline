@@ -66,7 +66,8 @@ function showListing(folder: Folder) {
   viewer.replaceChildren(listing.el);
   listing.el.focus({ preventScroll: true });
   sidebar.setView(undefined);
-  docName.replaceChildren("Papers");
+  // The folder switch sits in the toolbar, always in reach.
+  docName.replaceChildren(listing.tabs);
   document.title = "Papers · inline";
   void drawBackdrop("inline:papers", null);
 }

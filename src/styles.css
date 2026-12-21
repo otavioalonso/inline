@@ -1323,3 +1323,62 @@ input::placeholder {
 .listing-sync.error {
   color: var(--warn);
 }
+
+/* The folder switch in the toolbar, and back to the top --------------------------- */
+
+.toolbar .listing-folders {
+  gap: 2px;
+  padding: 2px;
+  border: 0;
+  background: var(--chip);
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.toolbar .listing-folder {
+  padding: 4px 12px;
+  font-size: 13px;
+}
+.listing-folder .label.short {
+  display: none;
+}
+.to-top {
+  position: fixed;
+  z-index: 45;
+  right: 18px;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 1px solid var(--glass-line);
+  border-radius: 50%;
+  background: var(--glass-strong);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 10px 28px -10px var(--shadow);
+  font-size: 18px;
+  color: var(--text);
+  transition: bottom 0.2s ease;
+}
+.to-top[hidden] {
+  display: none;
+}
+/* Out of the undo bar's way. */
+.listing-toast:not([hidden]) ~ .to-top {
+  bottom: max(76px, calc(env(safe-area-inset-bottom) + 56px));
+}
+@media (max-width: 720px) {
+  .listing-mode .nav {
+    display: none;
+  }
+  .listing-folder .label.long {
+    display: none;
+  }
+  .listing-folder .label.short {
+    display: inline;
+  }
+  .toolbar .listing-folder {
+    padding: 4px 10px;
+  }
+  .to-top {
+    right: 14px;
+  }
+}
