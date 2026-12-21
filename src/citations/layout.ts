@@ -166,13 +166,32 @@ function makeLine(pageIndex: number, col: number, items: TextItem[]): Line {
   };
 }
 
+let measure: ((text: string) => number) | null = null;
+
+/**
+ * Lets positions inside a text run follow real character widths (a browser
+ * measures them with a canvas); without it, characters count as equally wide.
+ */
+export function setTextMeasure(fn: (text: string) => number) {
+  measure = fn;
+}
+
+/** How far into `str` its first `n` characters reach, as a fraction of its width. */
+function reach(str: string, n: number) {
+  if (measure) {
+    const total = measure(str);
+    if (total > 0) return measure(str.slice(0, n)) / total;
+  }
+  return n / (str.length || 1);
+}
+
 /** x of a character offset within a line, interpolating inside its item. */
 function xAt(line: Line, offset: number) {
   let part = line.parts[0];
   for (const p of line.parts) if (p.start <= offset) part = p;
-  const len = part.item.str.length || 1;
+  const len = part.item.str.length;
   const within = Math.min(Math.max(offset - part.start, 0), len);
-  return left(part.item) + (part.item.width * within) / len;
+  return left(part.item) + part.item.width * reach(part.item.str, within);
 }
 
 /** PDF rect [x1, y1, x2, y2] covering characters [start, end) of a line. */

@@ -4,7 +4,7 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { Bibliography, type BibEntry } from "../citations/bibliography";
 import { findArxivUrl, resolveEntry, type Resolution } from "../citations/resolve";
-import { rectOf } from "../citations/layout";
+import { rectOf, setTextMeasure } from "../citations/layout";
 import { textItems } from "../citations/text";
 import { backend } from "../backend";
 import { openPdf, type PdfSource } from "../pdf";
@@ -13,6 +13,25 @@ import { InlinePanel } from "./InlinePanel";
 import { paperCard } from "./paperCard";
 import { div, PageView, type PageHost, type PdfLink } from "./PageView";
 import { hideTooltip, showTooltip } from "./tooltip";
+
+// Character widths from a serif font: close to most papers' (Computer Modern,
+// Times), and far closer than counting characters as equally wide.
+{
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (ctx) {
+    ctx.font = "100px serif";
+    const widths = new Map<string, number>();
+    setTextMeasure((text) => {
+      let w = widths.get(text);
+      if (w === undefined) {
+        w = ctx.measureText(text).width;
+        if (widths.size > 20000) widths.clear();
+        widths.set(text, w);
+      }
+      return w;
+    });
+  }
+}
 
 interface OpenPanel {
   page: PageView;
