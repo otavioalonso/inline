@@ -15,11 +15,11 @@ import { div, PageView, type PageHost, type PdfLink } from "./PageView";
 import { hideTooltip, showTooltip } from "./tooltip";
 
 /**
- * Inks of the panels a view opens, by the view's depth: the main paper's
- * panels are purple, a panel inside one teal, and so on, so the nesting
- * shows in the stacked bars. Cycles after the last.
+ * Inks of the panels a view opens, by the view's depth: one purple, deeper
+ * with each level of nesting, so the innermost panel is the strongest.
+ * Stays at the deepest shade past the last.
  */
-export const INKS = ["#4b3f9c", "#1d7369", "#a86a0c", "#a3376a", "#2c5d8f", "#5f6e1a"];
+export const INKS = ["#8f86c8", "#7468b8", "#5a4fa6", "#45399a", "#33287f", "#241b66"];
 
 // Character widths from a serif font: close to most papers' (Computer Modern,
 // Times), and far closer than counting characters as equally wide.
@@ -131,7 +131,7 @@ export class DocumentView implements PageHost {
 
   constructor(private opts: DocumentViewOptions) {
     this.el.dataset.depth = String(opts.depth);
-    this.el.style.setProperty("--ink-open", INKS[opts.depth % INKS.length]);
+    this.el.style.setProperty("--ink-open", INKS[Math.min(opts.depth, INKS.length - 1)]);
     this.el.append(this.pagesEl);
   }
 
