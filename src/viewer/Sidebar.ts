@@ -6,6 +6,7 @@ import { div } from "./PageView";
 import { clearReadingLog, onReadingLogChange, readingLog, type ReadEntry } from "./readingLog";
 import * as sync from "../sync/sync";
 import { renderSVG } from "uqr";
+import { canScan, scanQr } from "../sync/scan";
 
 type Tab = "contents" | "history" | "sync";
 
@@ -139,6 +140,19 @@ export class Sidebar {
       return el;
     };
     const msg = p("", "sync-msg");
+    /** "Scan QR code" with this device's camera (needed in an installed iPhone app). */
+    const scanButton = () => {
+      const b = button("Scan QR code", "Scan the pairing code shown on your other device", async () => {
+        try {
+          const text = await scanQr();
+          if (text && !sync.pairFromLink(text)) msg.textContent = "That QR code is not an Inline sync code.";
+        } catch (err) {
+          msg.textContent = `No camera: ${err instanceof Error ? err.message : err}. Paste the link instead.`;
+        }
+      });
+      b.classList.add("primary");
+      return b;
+    };
     /** "Paste a sync link" (computers cannot scan the QR code). */
     const joinForm = () => {
       const form = document.createElement("form");
@@ -160,6 +174,7 @@ export class Sidebar {
       box.append(
         p("Sync keeps your saved and dismissed papers, history and categories the same on all your devices, without accounts or passwords: scan a QR code to add a device."),
         p("Already syncing on another device? Scan its QR code, or paste its link:"),
+        ...(canScan() ? [scanButton()] : []),
         joinForm(),
         msg,
         p("To start, Inline needs a Firebase project (free; see the README). Paste its web config:"),
@@ -184,6 +199,7 @@ export class Sidebar {
         p("No account needed: this device makes a sync key, and your other devices join by scanning its QR code."),
         start,
         p("Or join devices that already sync:"),
+        ...(canScan() ? [scanButton()] : []),
         joinForm(),
         msg,
       );

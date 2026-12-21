@@ -107,10 +107,18 @@ free Spark plan: no Cloud Functions.
 6. On one device, open the site's sidebar, **Sync** tab, and click **Start
    syncing**. (On Firebase Hosting the site reads the project's config
    itself, from `/__/firebase/init.json`; hosted elsewhere, paste it there.) To add another device, scan the QR code it shows
-   with that device's camera, or open its link there (on a computer or in the
+   with that device's camera (or with **Scan QR code** in its Sync tab), or
+   open its link there (on a computer or in the
    extension: **Copy link**, then paste it under **Join**). To skip pasting
    the config elsewhere, bake it into the build with a `.env.local` file in
    the repository's root (not committed): `VITE_FIREBASE_CONFIG={"apiKey":…}`.
+
+**As an app on your phone.** The site installs as an app: **⤓ Install app**
+on the Papers page where the browser offers it (Chrome, Edge, Android), or
+in Safari Share → Add to Home Screen. Installed, it opens full screen, starts
+offline, and keeps the PDFs of papers you opened or saved for reading
+offline. On an iPhone the installed app has its own storage, apart from
+Safari's: pair it with **Scan QR code** in its own Sync tab.
 
 **Deploying on every push to `main`.** `.github/workflows/deploy.yml` tests,
 builds and deploys the site whenever `main` changes (or from the Actions

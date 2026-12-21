@@ -1,10 +1,19 @@
 {
   "manifest_version": 3,
   "name": "Inline",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Opens arXiv PDFs in a reader where clicking a citation opens the cited paper inline, under the citing line.",
+  "icons": {
+    "32": "icons/favicon-32.png",
+    "192": "icons/icon-192.png",
+    "512": "icons/icon-512.png"
+  },
   "action": {
-    "default_title": "Open Inline"
+    "default_title": "Open Inline",
+    "default_icon": {
+      "32": "icons/favicon-32.png",
+      "192": "icons/icon-192.png"
+    }
   },
   "background": {
     "service_worker": "background.js",

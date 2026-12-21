@@ -9,8 +9,10 @@ import { fetchPdf, formatBytes } from "./viewer/pdfStore";
 import { logPaper } from "./viewer/readingLog";
 import { Sidebar } from "./viewer/Sidebar";
 import { initSync, pairFromLink } from "./sync/sync";
+import { setupPwa } from "./pwa";
+import { keepOffline } from "./viewer/pdfStore";
 import { ListingView } from "./listing/ListingView";
-import { get as libraryGet, move as libraryMove, put as libraryPut, type Folder } from "./listing/library";
+import { get as libraryGet, list as libraryList, move as libraryMove, onLibraryChange, put as libraryPut, type Folder } from "./listing/library";
 
 const viewer = document.querySelector<HTMLElement>(".viewer")!;
 const form = document.querySelector<HTMLFormElement>(".open-form")!;
@@ -238,6 +240,18 @@ document.querySelector(".brand")!.addEventListener("click", () => {
   history.pushState(null, "", "?list=inbox");
   showListing("inbox");
 });
+
+// Installed as an app (web build): offline start, install prompt.
+setupPwa();
+
+// Saved papers are the ones to read later, possibly offline: fetch their PDFs.
+let keepTimer: number | undefined;
+const keepSaved = () => {
+  clearTimeout(keepTimer);
+  keepTimer = window.setTimeout(() => void libraryList("saved").then((saved) => keepOffline(saved.slice(0, 30).map((e) => e.arxivId))), 1500);
+};
+onLibraryChange(keepSaved);
+keepSaved();
 
 // --- Sidebar: contents and history ------------------------------------------------
 

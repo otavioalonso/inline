@@ -45,6 +45,33 @@ export async function fetchPdf(arxivId: string, onProgress?: Progress): Promise<
   }
 }
 
+/** Whether a paper's PDF is kept here (memory or IndexedDB), without reading it. */
+export async function isStored(arxivId: string): Promise<boolean> {
+  if (memory.has(arxivId)) return true;
+  try {
+    return (await request((await db()).transaction("meta").objectStore("meta").count(arxivId))) > 0;
+  } catch {
+    return false;
+  }
+}
+
+let keeping = false;
+
+/**
+ * Fetches, one at a time, the PDFs of these papers not kept here yet (for
+ * reading offline). A call while one runs is dropped: the next one catches up.
+ */
+export async function keepOffline(ids: string[]) {
+  const conn = (navigator as { connection?: { saveData?: boolean } }).connection;
+  if (keeping || conn?.saveData || !navigator.onLine) return;
+  keeping = true;
+  try {
+    for (const id of ids) if (!(await isStored(id))) await fetchPdf(id).catch(() => {});
+  } finally {
+    keeping = false;
+  }
+}
+
 // --- Fetching ahead ---------------------------------------------------------------
 // One at a time, and only the latest few hovered: arXiv asks for restraint.
 

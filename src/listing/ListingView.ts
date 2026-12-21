@@ -8,6 +8,7 @@ import { readingLog } from "../viewer/readingLog";
 import { categories, counts, list, move, onLibraryChange, refresh, setCategories, type Entry, type Folder } from "./library";
 import { setTex } from "./tex";
 import { onSyncState, syncState, type SyncState } from "../sync/sync";
+import { install, installOffer, onInstallOffer } from "../pwa";
 
 export interface ListingOptions {
   /** Opens a paper in the reader. */
@@ -55,6 +56,8 @@ export class ListingView {
   private opened = new Set(readingLog().map((e) => e.arxivId));
   private reconcileTimer?: number;
   private offSync: () => void;
+  private offInstall: () => void;
+  private installChip = document.createElement("button");
   private syncChip = document.createElement("button");
 
   constructor(
@@ -89,6 +92,7 @@ export class ListingView {
       this.reconcileTimer = window.setTimeout(() => void this.reconcile(), 400);
     });
     this.offSync = onSyncState((st) => this.renderSyncChip(st));
+    this.offInstall = onInstallOffer(() => this.renderInstallChip());
     document.addEventListener("keydown", this.onKey);
     void this.load();
   }
@@ -98,6 +102,7 @@ export class ListingView {
     this.io.disconnect();
     this.offChange();
     this.offSync();
+    this.offInstall();
     clearTimeout(this.reconcileTimer);
     document.removeEventListener("keydown", this.onKey);
     clearTimeout(this.toastTimer);
@@ -156,6 +161,18 @@ export class ListingView {
     }
   }
 
+  /** "Install app" where the browser offers it, or how on an iPhone. */
+  private renderInstallChip() {
+    const c = this.installChip;
+    const offer = installOffer();
+    c.type = "button";
+    c.className = "listing-install";
+    c.hidden = offer === "none";
+    c.textContent = offer === "ios" ? "⤓ Add to Home Screen" : "⤓ Install app";
+    c.title = "Inline as an app: on your home screen, full screen, and offline for papers you opened or saved";
+    c.onclick = () => void install();
+  }
+
   private renderSyncChip(st: SyncState) {
     const c = this.syncChip;
     c.type = "button";
@@ -190,7 +207,8 @@ export class ListingView {
     const msg = document.createElement("span");
     msg.textContent = text;
     this.renderSyncChip(syncState());
-    this.status.replaceChildren(...(this.folder === "inbox" ? [cats, reload] : []), msg, this.syncChip);
+    this.renderInstallChip();
+    this.status.replaceChildren(...(this.folder === "inbox" ? [cats, reload] : []), msg, this.syncChip, this.installChip);
   }
 
   private async renderTabs() {

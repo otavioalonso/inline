@@ -6,7 +6,7 @@
     ],
     "headers": [
       {
-        "source": "**/*.@(js|css|woff2|wasm|mjs)",
+        "source": "/assets/**",
         "headers": [
           {
             "key": "Cache-Control",
@@ -15,7 +15,16 @@
         ]
       },
       {
-        "source": "/index.html",
+        "source": "/pdfjs/**",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "max-age=2592000"
+          }
+        ]
+      },
+      {
+        "source": "/@(index.html|sw.js|manifest.webmanifest)",
         "headers": [
           {
             "key": "Cache-Control",

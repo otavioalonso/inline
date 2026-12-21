@@ -49,6 +49,46 @@ function pdfjsAssetsPlugin(): Plugin {
 }
 
 /**
+ * `vite build --mode web`: a service worker (sw.js) so the site installs as
+ * an app and starts offline. It precaches this build's own files (the app,
+ * pdf.js's worker and wasm, the icons) and keeps any other same-origin file
+ * it serves; arXiv, INSPIRE and Firebase are left to the network (PDFs are
+ * kept in IndexedDB by the app). The list's hash names the cache, so a new
+ * deploy brings a fresh cache and drops the old one.
+ */
+function serviceWorkerPlugin(): Plugin {
+  // Large or rarely needed (CJK fonts, fallbacks for browsers without wasm,
+  // KaTeX's older font formats): fetched, then kept, on demand.
+  const lazy = /^(pdfjs\/(cmaps|standard_fonts|iccs)\/|fixtures\/|samples\/)|LICENSE|_nowasm_fallback|KaTeX_.*\.(woff|ttf)$/;
+  return {
+    name: "inline-service-worker",
+    apply: "build",
+    generateBundle(_options, bundle) {
+      const publicFiles: string[] = [];
+      const walk = (dir: string, rel = "") => {
+        for (const name of readdirSync(dir)) {
+          const sub = rel ? `${rel}/${name}` : name;
+          if (statSync(join(dir, name)).isDirectory()) walk(join(dir, name), sub);
+          else publicFiles.push(sub);
+        }
+      };
+      walk(join(root, "public"));
+      const files = ["./", ...Object.keys(bundle), ...publicFiles].filter((f) => !lazy.test(f) && !f.endsWith(".map")).sort();
+      let hash = 0;
+      for (const ch of files.join("\n")) hash = (Math.imul(hash, 31) + ch.charCodeAt(0)) | 0;
+      const version = `inline-${(hash >>> 0).toString(36)}`;
+      this.emitFile({
+        type: "asset",
+        fileName: "sw.js",
+        source: readFileSync(join(root, "src/sw.template.js"), "utf8")
+          .replace("__VERSION__", version)
+          .replace("__PRECACHE__", JSON.stringify(files)),
+      });
+    },
+  };
+}
+
+/**
  * `vite build --mode extension`: the browser extension in dist-extension/,
  * loadable unpacked. It needs no server (see src/backend/index.ts), and
  * carries the manifest, background script and offline fixtures.
@@ -80,7 +120,7 @@ export default defineConfig(({ mode }) =>
     : mode === "web"
       ? {
           base: "./",
-          plugins: [pdfjsAssetsPlugin()],
+          plugins: [pdfjsAssetsPlugin(), serviceWorkerPlugin()],
           build: { target: "es2022", outDir: "dist-web", emptyOutDir: true },
         }
       : {
