@@ -10,6 +10,8 @@ import { backend, type PaperInfo } from "../backend";
 import { openPdf, type PdfSource } from "../pdf";
 import { computeCut } from "./cut";
 import { InlinePanel, type PanelAction } from "./InlinePanel";
+import { notesFor, onNotesChange, type Annotation } from "../notes/notes";
+import { editAnnotation } from "../notes/NoteUI";
 import { citingContext, confident, contextTerms, passages, rank, terms, type Passage, type PassageMatch } from "../citations/passage";
 import type { Line } from "../citations/layout";
 import { div, PageView, type PageHost, type PdfLink } from "./PageView";
@@ -136,6 +138,9 @@ export class DocumentView implements PageHost {
   /** The lookups that have finished, to open panels at the right size at once. */
   private settled = new Map<string, Resolution | null>();
   private destroyed = false;
+  /** The arXiv paper shown, if it is one (see setPaper). */
+  paperId?: string;
+  private offNotes = onNotesChange((id) => id === this.paperId && this.applyNotes());
   private matches: Match[] = [];
   private activeMatch = -1;
   private findToken = 0;
@@ -264,6 +269,34 @@ export class DocumentView implements PageHost {
     }
     this.ro.observe(this.el);
     this.opts.onScaleChange?.(this.scale);
+    this.applyNotes();
+  }
+
+  /** The arXiv paper shown here: its highlights and notes are drawn, and new ones kept for it. */
+  setPaper(arxivId: string) {
+    this.paperId = arxivId;
+    this.el.dataset.paper = arxivId;
+    this.applyNotes();
+  }
+
+  private applyNotes() {
+    if (!this.paperId) return;
+    const id = this.paperId;
+    const all = notesFor(id);
+    for (const page of this.pages) {
+      page.setAnnotations(
+        all.filter((a) => a.page === page.index),
+        (a, el) => editAnnotation(id, a, el),
+      );
+    }
+  }
+
+  /** Scrolls to a highlight (from the notes list). */
+  showAnnotation(a: Annotation) {
+    const page = this.pages[a.page];
+    if (!page) return;
+    const top = Math.max(...a.rects.map((r) => r[3]));
+    this.el.scrollTo({ top: page.el.offsetTop + page.offsetOf(top) - this.el.clientHeight * 0.3, behavior: "smooth" });
   }
 
   /**
@@ -340,6 +373,7 @@ export class DocumentView implements PageHost {
 
   destroy() {
     this.destroyed = true;
+    this.offNotes();
     this.io.disconnect();
     this.keep.disconnect();
     this.ro.disconnect();
@@ -670,6 +704,7 @@ export class DocumentView implements PageHost {
     const child = this.childView(open);
     open.child = child;
     panel.body.replaceChildren(child.el);
+    if (this.paperId) child.setPaper(this.paperId);
     await child.adopt(this.doc, this.bib);
     // Placed once the panel has its full height.
     await open.opened;
@@ -799,6 +834,7 @@ export class DocumentView implements PageHost {
       if (!alive()) return;
       panel.setProgress(null);
       panel.setStatus(`Opening arXiv:${arxivId}…`, "busy");
+      child.setPaper(arxivId);
       await child.load({ data });
       if (!alive()) return;
       panel.setStatus(`arXiv:${arxivId}`, "ok");

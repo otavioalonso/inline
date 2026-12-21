@@ -1486,3 +1486,164 @@ input::placeholder {
   color: #fffdf8;
   padding: 8px 22px;
 }
+
+/* Highlights and notes ------------------------------------------------------------- */
+
+.annot-layer,
+.annot-badges {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.annot-layer {
+  z-index: 1;
+}
+.annot-badges {
+  z-index: 4;
+}
+.annot-mark {
+  position: absolute;
+  border-radius: 2px;
+  background: rgb(255 214 64 / 0.38);
+  mix-blend-mode: multiply;
+}
+.annot-mark.noted {
+  background: rgb(255 190 40 / 0.45);
+  box-shadow: inset 0 -2px 0 rgb(200 140 0 / 0.6);
+}
+.annot-badge {
+  position: absolute;
+  transform: translateY(-50%);
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: rgb(255 200 60 / 0.95);
+  color: #5b4300;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  pointer-events: auto;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.25);
+}
+.annot-badge:not(.noted) {
+  width: 10px;
+  height: 10px;
+  font-size: 0;
+  opacity: 0.7;
+}
+.note-pop {
+  position: fixed;
+  z-index: 120;
+  display: flex;
+  gap: 4px;
+  padding: 5px;
+  border: 1px solid var(--glass-line);
+  border-radius: 14px;
+  background: var(--glass-strong);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 16px 40px -12px var(--shadow);
+}
+.note-pop.offer button {
+  font-size: 13px;
+  padding: 6px 12px;
+}
+.note-pop.edit {
+  flex-direction: column;
+  padding: 10px;
+  gap: 8px;
+}
+.note-pop blockquote {
+  margin: 0;
+  padding-left: 10px;
+  border-left: 3px solid rgb(255 200 60);
+  font-family: var(--serif);
+  font-size: 13.5px;
+  color: #4a443a;
+}
+.note-pop textarea {
+  width: 100%;
+  resize: vertical;
+  border-radius: 10px;
+  border: 1px solid var(--glass-line);
+  padding: 8px 10px;
+  font: 14px/1.4 system-ui, sans-serif;
+  background: #fff;
+}
+.note-buttons {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.note-buttons button {
+  font-size: 12.5px;
+}
+.note-buttons .primary {
+  background: var(--text);
+  color: #fffdf8;
+}
+.sidebar-subhead {
+  margin: 6px 8px 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.notes-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.notes-list a {
+  display: block;
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--text);
+  text-decoration: none;
+}
+.notes-list a:hover {
+  background: var(--chip);
+}
+.notes-quote {
+  display: block;
+  font-family: var(--serif);
+  font-size: 13.5px;
+  line-height: 1.35;
+  color: #4a443a;
+}
+.notes-note {
+  display: block;
+  margin-top: 3px;
+  font-size: 12.5px;
+  color: #6b4d00;
+}
+.notes-note::before {
+  content: "✎ ";
+}
+.notes-page {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.card-notes {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-left: 3px solid rgb(255 200 60);
+  border-radius: 0 10px 10px 0;
+  background: rgb(255 214 64 / 0.1);
+}
+.card-notes-head {
+  font-size: 12px;
+  font-weight: 600;
+  color: #6b4d00;
+  margin-bottom: 4px;
+}
+.card-note-item {
+  margin: 4px 0;
+}
+.card-note-more {
+  font-size: 11.5px;
+  color: var(--muted);
+}

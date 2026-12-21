@@ -172,6 +172,11 @@ under `syncs/`, apart from swipe's.
   view of the inbox: a paper swiped there leaves both. The four boxes,
   ✕ Dismissed · Inbox · For you · ★ Saved, stay in a bar at the top while the
   rest of the toolbar scrolls away; ☰ joins them there.
+- **Highlights and notes.** Select text on a page (of the main paper or one
+  in a panel): **Highlight** or **Note…**. A highlight's marker (✎ for a note)
+  opens it to edit or remove. Notes show on the pages, at the top of the
+  sidebar's Contents, and on the paper's card in Saved; they sync with the
+  rest.
 - **Where the citation points.** When the sentence citing a paper matches a
   passage of it clearly (a quoted number, a phrase), the panel offers
   **Match ↓**: it goes there, highlighted, and steps on through the other

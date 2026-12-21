@@ -5,6 +5,7 @@ import type { DocumentView } from "./DocumentView";
 import { div } from "./PageView";
 import { clearReadingLog, onReadingLogChange, readingLog, type ReadEntry } from "./readingLog";
 import * as sync from "../sync/sync";
+import { notesFor, onNotesChange } from "../notes/notes";
 import { renderSVG } from "uqr";
 import { canScan, scanQr } from "../sync/scan";
 
@@ -56,6 +57,7 @@ export class Sidebar {
     }
     this.el.append(head, this.body);
     onReadingLogChange(() => this.tab === "history" && this.isOpen && this.render());
+    onNotesChange((id) => this.tab === "contents" && this.isOpen && id === this.view?.paperId && this.render());
     let shown = sync.syncState().status;
     sync.onSyncState((st) => {
       this.tabs.get("sync")!.dataset.status = st.status;
@@ -277,7 +279,7 @@ export class Sidebar {
     if (view !== this.view || this.tab !== "contents") return;
     if (!view) return void this.body.replaceChildren(note("Open a paper to see its contents here."));
     if (!view.doc) return void this.body.replaceChildren(note("Loading…"));
-    if (!outline?.length) return void this.body.replaceChildren(note("This PDF has no table of contents."));
+    if (!outline?.length) return void this.body.replaceChildren(...this.notesList(view), note("This PDF has no table of contents."));
     const marks: { el: HTMLElement; top: number }[] = [];
     const list = (items: OutlineItem[], depth: number): HTMLElement => {
       const ol = document.createElement("ol");
@@ -301,10 +303,46 @@ export class Sidebar {
       }
       return ol;
     };
-    this.body.replaceChildren(list(outline, 0));
+    this.body.replaceChildren(...this.notesList(view), list(outline, 0));
     this.marks = marks;
     // Offsets arrive as destinations resolve; mark once they have.
     setTimeout(() => this.markCurrent(), 300);
+  }
+
+  /** The paper's highlights and notes, above its contents: each goes to its place. */
+  private notesList(view: DocumentView): HTMLElement[] {
+    const items = view.paperId ? notesFor(view.paperId) : [];
+    if (!items.length) return [];
+    const head = div("sidebar-subhead");
+    head.textContent = `Your notes and highlights (${items.length})`;
+    const ul = document.createElement("ul");
+    ul.className = "notes-list";
+    for (const a of items) {
+      const li = document.createElement("li");
+      const link = document.createElement("a");
+      link.href = "#";
+      const quote = document.createElement("span");
+      quote.className = "notes-quote";
+      quote.textContent = `“${a.text.length > 120 ? `${a.text.slice(0, 120)}…` : a.text}”`;
+      link.append(quote);
+      if (a.note?.trim()) {
+        const n = document.createElement("span");
+        n.className = "notes-note";
+        n.textContent = a.note;
+        link.append(n);
+      }
+      const page = document.createElement("span");
+      page.className = "notes-page";
+      page.textContent = `p. ${a.page + 1}`;
+      link.append(page);
+      link.addEventListener("click", (e) => {
+        e.preventDefault();
+        view.showAnnotation(a);
+      });
+      li.append(link);
+      ul.append(li);
+    }
+    return [head, ul];
   }
 
   /** Marks the last contents entry at or above the top of the view. */

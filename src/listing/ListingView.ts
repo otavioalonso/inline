@@ -9,6 +9,7 @@ import { categories, counts, forYou, list, move, onLibraryChange, refresh, setCa
 import { setTex } from "./tex";
 import { onSyncState, syncState, type SyncState } from "../sync/sync";
 import { install, installOffer, onInstallOffer } from "../pwa";
+import { noteCounts, notesFor } from "../notes/notes";
 
 /**
  * What the listing shows: a folder, or "For you", the inbox ranked by what
@@ -345,6 +346,36 @@ export class ListingView {
       const note = div("card-note");
       note.textContent = [e.journal, e.comment].filter(Boolean).join(" · ");
       parts.push(note);
+    }
+
+    // The reader's notes and highlights on this paper.
+    const marked = notesFor(e.arxivId);
+    if (marked.length) {
+      const box = div("card-notes");
+      const { notes, highlights } = noteCounts(e.arxivId);
+      const head = div("card-notes-head");
+      head.textContent = [notes ? `✎ ${notes} note${notes > 1 ? "s" : ""}` : "", highlights ? `${highlights} highlight${highlights > 1 ? "s" : ""}` : ""].filter(Boolean).join(" · ");
+      box.append(head);
+      for (const a of [...marked.filter((x) => x.note?.trim()), ...marked.filter((x) => !x.note?.trim())].slice(0, 3)) {
+        const item = div("card-note-item");
+        const quote = document.createElement("span");
+        quote.className = "notes-quote";
+        quote.textContent = `“${a.text.length > 140 ? `${a.text.slice(0, 140)}…` : a.text}”`;
+        item.append(quote);
+        if (a.note?.trim()) {
+          const n = document.createElement("span");
+          n.className = "notes-note";
+          n.textContent = a.note;
+          item.append(n);
+        }
+        box.append(item);
+      }
+      if (marked.length > 3) {
+        const more = div("card-note-more");
+        more.textContent = `+ ${marked.length - 3} more in the paper`;
+        box.append(more);
+      }
+      parts.push(box);
     }
 
     const actions = div("card-actions");

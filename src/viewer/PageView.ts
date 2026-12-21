@@ -11,6 +11,10 @@
 import { TextLayer, type PDFPageProxy, type PageViewport, type RenderTask } from "pdfjs-dist";
 import type { TextContent } from "pdfjs-dist/types/src/display/api";
 import { isCitationDest } from "../citations/bibliography";
+import type { Annotation } from "../notes/notes";
+
+/** The page a layer element belongs to, for turning a text selection into PDF coordinates. */
+export const pageOfLayer = new WeakMap<HTMLElement, PageView>();
 
 export type PdfLink = { rect: number[] } & (
   | { kind: "cite"; dest: string }
@@ -31,6 +35,9 @@ interface Layer {
   text: HTMLDivElement;
   /** Search matches. */
   marks: HTMLDivElement;
+  /** Highlights, under the text (selectable as ever); their note markers sit on top. */
+  annots: HTMLDivElement;
+  badges: HTMLDivElement;
   links: HTMLDivElement;
   textLayer?: TextLayer;
 }
@@ -53,6 +60,8 @@ export class PageView {
   private activeLink?: PdfLink;
   private marks: number[][] = [];
   private activeMark = -1;
+  private annotations: Annotation[] = [];
+  private onAnnotationClick?: (a: Annotation, el: HTMLElement) => void;
   private links?: Promise<PdfLink[]>;
 
   constructor(
@@ -214,6 +223,47 @@ export class PageView {
     );
   }
 
+  /** Draws the reader's highlights and notes; `onClick` opens a note's marker. */
+  setAnnotations(annotations: Annotation[], onClick: (a: Annotation, el: HTMLElement) => void) {
+    this.annotations = annotations;
+    this.onAnnotationClick = onClick;
+    for (const layer of this.layers) this.drawAnnotations(layer);
+  }
+
+  private drawAnnotations(layer: Layer) {
+    const viewport = this.viewport;
+    const box = (rect: number[]) => {
+      const [x1, y1] = viewport.convertToViewportPoint(rect[0], rect[1]);
+      const [x2, y2] = viewport.convertToViewportPoint(rect[2], rect[3]);
+      return { left: Math.min(x1, x2), top: Math.min(y1, y2), width: Math.abs(x2 - x1), height: Math.abs(y2 - y1) };
+    };
+    const marks: HTMLElement[] = [];
+    const badges: HTMLElement[] = [];
+    for (const a of this.annotations) {
+      for (const rect of a.rects) {
+        const b = box(rect);
+        const mark = div(a.note?.trim() ? "annot-mark noted" : "annot-mark");
+        Object.assign(mark.style, { left: `${b.left}px`, top: `${b.top}px`, width: `${b.width}px`, height: `${b.height}px` });
+        marks.push(mark);
+      }
+      // A marker at the end of the last line: the note, or a way to remove the highlight.
+      const last = box(a.rects[a.rects.length - 1]);
+      const badge = document.createElement("button");
+      badge.type = "button";
+      badge.className = a.note?.trim() ? "annot-badge noted" : "annot-badge";
+      badge.textContent = a.note?.trim() ? "✎" : "•";
+      badge.title = a.note?.trim() ? a.note : "Highlight: click to add a note or remove it";
+      Object.assign(badge.style, { left: `${last.left + last.width + 2}px`, top: `${last.top + last.height / 2}px` });
+      badge.addEventListener("click", (e) => {
+        e.stopPropagation();
+        this.onAnnotationClick?.(a, badge);
+      });
+      badges.push(badge);
+    }
+    layer.annots.replaceChildren(...marks);
+    layer.badges.replaceChildren(...badges);
+  }
+
   /** Briefly flashes a link's box, to show where it is. */
   flashLink(link: PdfLink) {
     for (const layer of this.layers) {
@@ -266,7 +316,10 @@ export class PageView {
       this.bottom!.style.height = `${height - cut}px`;
       this.layers[1].el.style.top = `${-cut}px`;
     }
-    for (const layer of this.layers) this.drawMarks(layer);
+    for (const layer of this.layers) {
+      this.drawMarks(layer);
+      this.drawAnnotations(layer);
+    }
     if (this.renderedScale !== this.viewport.scale) {
       // Keep the stale bitmap, stretched, until the new one is ready.
       for (const layer of this.layers) {
@@ -281,10 +334,14 @@ export class PageView {
     canvas.className = "page-canvas";
     const text = div("textLayer");
     const marks = div("find-layer");
+    const annots = div("annot-layer");
     const links = div("link-layer");
-    el.append(canvas, text, marks, links);
-    const layer = { el, canvas, text, marks, links };
+    const badges = div("annot-badges");
+    el.append(canvas, annots, text, marks, links, badges);
+    const layer = { el, canvas, text, marks, annots, badges, links };
+    pageOfLayer.set(el, this);
     this.drawMarks(layer);
+    this.drawAnnotations(layer);
     return layer;
   }
 

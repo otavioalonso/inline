@@ -10,6 +10,7 @@ import { logPaper } from "./viewer/readingLog";
 import { Sidebar } from "./viewer/Sidebar";
 import { initSync, pairFromLink } from "./sync/sync";
 import { setupPwa } from "./pwa";
+import { initNoteUI } from "./notes/NoteUI";
 import { keepOffline } from "./viewer/pdfStore";
 import { ListingView, type View } from "./listing/ListingView";
 import { get as libraryGet, list as libraryList, move as libraryMove, onLibraryChange, put as libraryPut } from "./listing/library";
@@ -120,6 +121,7 @@ async function show(source: PdfSource, name: string, arxivId?: string, position?
     onPaperOpened: (id) => logPaper(id, label),
   });
   view.el.addEventListener("scroll", onViewScroll, { passive: true });
+  if (arxivId) view.setPaper(arxivId);
   viewer.replaceChildren(view.el);
   sidebar.setView(view);
   const title = document.createElement("span");
@@ -242,6 +244,8 @@ document.querySelector(".brand")!.addEventListener("click", () => {
 
 // Installed as an app (web build): offline start, install prompt.
 setupPwa();
+// Highlights and notes: select text in the reader.
+initNoteUI();
 
 // Saved papers are the ones to read later, possibly offline: fetch their PDFs.
 let keepTimer: number | undefined;

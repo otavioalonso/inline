@@ -12,6 +12,7 @@
 //   library/{id}    a paper's folder, when it was moved, and its record
 //   history/{id}    when the reader opened it, from where, how often
 //   settings/main   followed arXiv categories
+//   notes/{id}      a paper's highlights and notes
 // Each device uploads what changed locally and listens for what changed
 // elsewhere since it last looked; the latest change wins.
 import type { FirebaseApp } from "firebase/app";
@@ -20,6 +21,7 @@ import type { Firestore, Unsubscribe } from "firebase/firestore";
 import * as library from "../listing/library";
 import { categories, categoriesChangedAt, setCategories, type Entry } from "../listing/library";
 import { mergeReads, onReadingLogChange, pendingReads, readsUploaded, type ReadEntry } from "../viewer/readingLog";
+import { mergeNotes, notesUploaded, onNotesChange, pendingNotes, type Annotation } from "../notes/notes";
 
 export interface FirebaseConfig {
   apiKey: string;
@@ -320,6 +322,20 @@ async function attach(key: string, s: Sdk) {
       fail,
     ),
   );
+  const notesCol = fs.collection(db, "syncs", key, "notes");
+  stops.push(
+    fs.onSnapshot(
+      fs.query(notesCol, fs.where("changed", ">", since(uid, "notes"))),
+      (snap) => {
+        const remote = snap.docs.map((d) => d.data() as { arxivId: string; items: (Omit<Annotation, "rects"> & { rects: number[] })[]; changed: number });
+        for (const r of remote) mergeNotes(r.arxivId, r.items.map(fromFirestore));
+        if (remote.length) setSince(uid, "notes", Math.max(...remote.map((r) => r.changed)));
+      },
+      fail,
+    ),
+  );
+  const offNotes = onNotesChange(schedulePush);
+  stops.push(() => void offNotes());
   const offLib = library.onLibraryChange(schedulePush);
   const offLog = onReadingLogChange(schedulePush);
   stops.push(() => void offLib(), () => void offLog());
@@ -350,7 +366,8 @@ async function push() {
     const reads = pendingReads();
     const catAt = categoriesChangedAt();
     const pushSettings = catAt > since(uid, "settings-pushed");
-    if (!entries.length && !reads.length && !pushSettings) return;
+    const notes = pendingNotes();
+    if (!entries.length && !reads.length && !pushSettings && !notes.length) return;
     setState({ status: "syncing" });
     // Firestore batches hold up to 500 writes.
     for (let i = 0; i < entries.length; i += 400) {
@@ -372,6 +389,16 @@ async function push() {
       await batch.commit();
       readsUploaded(reads.slice(0, 400));
     }
+    if (notes.length) {
+      const batch = fs.writeBatch(db);
+      for (const n of notes.slice(0, 400)) {
+        const changed = Math.max(0, ...n.items.map((a) => a.changed));
+        const items = n.items.map(toFirestore);
+        batch.set(fs.doc(db, "syncs", key, "notes", docId(n.arxivId)), JSON.parse(JSON.stringify({ arxivId: n.arxivId, items, changed })));
+      }
+      await batch.commit();
+      notesUploaded(notes.slice(0, 400));
+    }
     if (pushSettings) {
       await fs.setDoc(fs.doc(db, "syncs", key, "settings", "main"), { categories: categories(), at: catAt });
       setSince(uid, "settings-pushed", catAt);
@@ -380,6 +407,18 @@ async function push() {
   } catch (err) {
     setState({ status: "error", message: errorText(err) });
   }
+}
+
+/** Firestore holds no arrays of arrays: a highlight's line boxes travel flattened. */
+function toFirestore(a: Annotation) {
+  const { rects, ...rest } = a;
+  return { ...rest, rects: rects.flat() };
+}
+
+function fromFirestore(a: Omit<Annotation, "rects"> & { rects: number[] }): Annotation {
+  const rects: number[][] = [];
+  for (let i = 0; i + 3 < a.rects.length; i += 4) rects.push(a.rects.slice(i, i + 4));
+  return { ...a, rects };
 }
 
 export function errorText(err: unknown): string {
