@@ -269,6 +269,36 @@ button:hover,
   min-height: 0;
   background: var(--panel-backdrop);
 }
+.paper-card {
+  margin: 12px 12px 0;
+  padding: 12px 16px;
+  background: var(--panel);
+  border: 1px solid #2a2c30;
+  border-radius: 6px;
+}
+.paper-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.paper-meta {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.paper-abstract {
+  margin-top: 8px;
+  font-size: 13px;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+  cursor: pointer;
+}
+.paper-abstract.expanded {
+  -webkit-line-clamp: unset;
+}
 .inline-message {
   padding: 16px 20px;
   max-width: 60ch;
