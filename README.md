@@ -172,6 +172,12 @@ under `syncs/`, apart from swipe's.
   view of the inbox: a paper swiped there leaves both. The four boxes,
   ✕ Dismissed · Inbox · For you · ★ Saved, stay in a bar at the top while the
   rest of the toolbar scrolls away; ☰ joins them there.
+- **References and Cited by** (sidebar). *Refs* lists the paper's whole
+  bibliography as read from the PDF, each entry looked up as it scrolls into
+  view (on arXiv, published but only on ADS, or not found), with **Show ↓**
+  to go to where it is cited and open it inline. *Cited by* lists the papers
+  citing it (INSPIRE, else Semantic Scholar), newest first; a panel's
+  **Cited by** shows those of the paper in it.
 - **Highlights and notes.** Select text on a page (of the main paper or one
   in a panel): **Highlight** or **Note…**. A highlight's marker (✎ for a note)
   opens it to edit or remove. Notes show on the pages, at the top of the

@@ -261,6 +261,10 @@ keepSaved();
 const sidebar = new Sidebar({ onOpenArxiv: (id) => openInput(id), onBeforeJump: beforeJump });
 document.body.append(sidebar.el);
 window.addEventListener("inline:open-sync", () => sidebar.open("sync"));
+window.addEventListener("inline:cited-by", (e) => {
+  const { arxivId, title } = (e as CustomEvent<{ arxivId: string; title: string }>).detail;
+  sidebar.showCitedBy(arxivId, title);
+});
 // Opened from a pairing QR code or link ("#pair=…"): join that sync, and
 // drop the key from the address bar. Otherwise sync as set up, if it is.
 if (location.hash.startsWith("#pair=")) {

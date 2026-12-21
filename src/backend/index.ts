@@ -2,9 +2,9 @@
 // the browser extension (built with `--mode extension`): the lookup core runs
 // in the page, which the extension's host permissions let call arXiv, INSPIRE
 // and ADS directly; results are cached in localStorage.
-import { createLookup, type ListedPaper, type LookupResult, type PaperInfo } from "./lookup";
+import { createLookup, type CitedBy, type CitingPaper, type ListedPaper, type LookupResult, type PaperInfo } from "./lookup";
 
-export type { ListedPaper, LookupResult, PaperInfo };
+export type { CitedBy, CitingPaper, ListedPaper, LookupResult, PaperInfo };
 
 export interface Backend {
   resolve(kind: "title" | "doi" | "journal", params: Record<string, string>): Promise<LookupResult>;
@@ -16,6 +16,8 @@ export interface Backend {
   papers(ids: string[]): Promise<ListedPaper[]>;
   /** Recent papers (since an ISO date) citing any of these: arXiv ids. */
   citing(ids: string[], since: string): Promise<string[]>;
+  /** Papers citing one, newest first, 25 a page. */
+  citedBy(arxivId: string, page?: number): Promise<CitedBy>;
   pdfUrl(arxivId: string): string;
 }
 
@@ -40,6 +42,7 @@ function serverBackend(): Backend {
     listing: async (cat, start = 0, max = 100) => (await get("listing", { cat, start: String(start), max: String(max) })).json(),
     papers: async (ids) => (ids.length ? (await get("papers", { ids: ids.join(",") })).json() : []),
     citing: async (ids, since) => (ids.length ? (await get("citing", { ids: ids.join(","), since })).json() : []),
+    citedBy: async (arxivId, page = 0) => (await get("citedby", { arxiv: arxivId, page: String(page) })).json(),
     pdfUrl: (arxivId) => `${base}api/arxiv/${arxivId}.pdf`,
   };
 }
@@ -82,6 +85,7 @@ function directBackend(): Backend {
     listing: (cat, start, max) => lookup.listing(cat, start, max),
     papers: (ids) => lookup.papers(ids),
     citing: (ids, since) => lookup.citing(ids, since),
+    citedBy: (arxivId, page) => lookup.citedBy(arxivId, page),
     bibtex: (arxivId) => lookup.bibtex(arxivId),
     pdfUrl: (arxivId) => (isFixture(arxivId) ? `${base}fixtures/${arxivId}.pdf` : `https://arxiv.org/pdf/${arxivId}`),
   };

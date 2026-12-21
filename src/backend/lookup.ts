@@ -32,6 +32,25 @@ export interface LookupResult {
   bibcode?: string;
 }
 
+/** A paper citing another (a "Cited by" row). */
+export interface CitingPaper {
+  arxivId: string | null;
+  title: string;
+  /** "Riess, Adam G." or "Planck Collaboration". */
+  firstAuthor: string;
+  authorCount: number;
+  year: number | null;
+  citations: number | null;
+  journal: string | null;
+}
+
+export interface CitedBy {
+  /** How many cite it in all (null when the source does not say). */
+  total: number | null;
+  papers: CitingPaper[];
+  source: "INSPIRE" | "Semantic Scholar";
+}
+
 /** A paper as an arXiv listing gives it. */
 export interface ListedPaper {
   arxivId: string;
@@ -116,7 +135,7 @@ export function createLookup(env: LookupEnv) {
     });
   }
   const fromInspire = (hit: InspireHit | undefined): LookupResult | null =>
-    hit?.arxiv_eprints?.[0] ? { arxivId: hit.arxiv_eprints[0].value, title: hit.titles?.[0]?.title } : null;
+    hit?.arxiv_eprints?.[0] ? { arxivId: hit.arxiv_eprints[0].value, title: hit.titles?.[0]?.title && stripTags(hit.titles[0].title) } : null;
 
   function arxivQuery(params: string): Promise<string> {
     return arxivQueue(async () => {
@@ -255,7 +274,7 @@ export function createLookup(env: LookupEnv) {
         const first = hit.first_author?.full_name;
         return {
           arxivId: bare,
-          title: hit.titles[0].title,
+          title: stripTags(hit.titles[0].title),
           authors: collaboration ? [`${collaboration} Collaboration`] : first ? [first] : [],
           authorCount: hit.author_count ?? 0,
           abstract: (hit.abstracts?.find((a) => a.source === "arXiv") ?? hit.abstracts?.[0])?.value ?? null,
@@ -355,7 +374,7 @@ export function createLookup(env: LookupEnv) {
     const date = hit.preprint_date ?? "";
     return {
       arxivId: eprint.value,
-      title: hit.titles[0].title,
+      title: stripTags(hit.titles[0].title),
       authors: (hit.authors ?? []).map((a) => a.full_name.replace(/^([^,]+),\s*(.+)$/, "$2 $1")),
       abstract: (hit.abstracts?.find((a) => a.source === "arXiv") ?? hit.abstracts?.[0])?.value ?? "",
       published: date,
@@ -432,7 +451,62 @@ export function createLookup(env: LookupEnv) {
     return [...out];
   }
 
-  return { resolve, paperInfo, bibtex, listing, papers, citing };
+  /**
+   * Papers citing an arXiv paper, newest first, `page` from 0 (25 a page):
+   * from INSPIRE by record id, else from Semantic Scholar.
+   */
+  async function citedBy(arxivId: string, page = 0): Promise<CitedBy> {
+    const bare = arxivId.replace(/v\d+$/, "");
+    const size = 25;
+    const record = (await inspireSearch(`arxiv:${bare}`, 1))[0];
+    if (record?.control_number) {
+      const url = `https://inspirehep.net/api/literature?sort=mostrecent&size=${size}&page=${page + 1}&fields=titles,first_author,author_count,collaborations,arxiv_eprints,citation_count,preprint_date,publication_info&q=${encodeURIComponent(`refersto:recid:${record.control_number}`)}`;
+      const data = await inspireQueue(async () => {
+        const res = await env.fetch(url, { headers: { Accept: "application/json" } });
+        if (!res.ok) throw new LookupError(`INSPIRE answered ${res.status}`);
+        return ((await res.json()) as { hits: { total: number; hits: { metadata: InspireHit }[] } }).hits;
+      });
+      return {
+        total: data.total,
+        source: "INSPIRE",
+        papers: data.hits.map(({ metadata: h }) => {
+          const pub = h.publication_info?.find((p) => p.journal_title);
+          const collaboration = h.collaborations?.[0]?.value;
+          return {
+            arxivId: h.arxiv_eprints?.[0]?.value ?? null,
+            title: stripTags(h.titles?.[0]?.title ?? ""),
+            firstAuthor: collaboration ? `${collaboration} Collaboration` : (h.first_author?.full_name ?? ""),
+            authorCount: h.author_count ?? 0,
+            year: pub?.year ?? (Number(h.preprint_date?.slice(0, 4)) || null),
+            citations: h.citation_count ?? null,
+            journal: pub ? `${pub.journal_title} ${pub.journal_volume ?? ""}`.trim() : null,
+          };
+        }),
+      };
+    }
+    const res = await env.fetch(
+      `https://api.semanticscholar.org/graph/v1/paper/arXiv:${encodeURIComponent(bare)}/citations?fields=title,authors,year,citationCount,externalIds,venue&limit=${size}&offset=${page * size}`,
+    );
+    if (!res.ok) throw new LookupError(`Semantic Scholar answered ${res.status}`);
+    const d = (await res.json()) as {
+      data: { citingPaper: { title?: string; authors?: { name: string }[]; year?: number; citationCount?: number; externalIds?: { ArXiv?: string }; venue?: string } }[];
+    };
+    return {
+      total: null,
+      source: "Semantic Scholar",
+      papers: d.data.map(({ citingPaper: c }) => ({
+        arxivId: c.externalIds?.ArXiv ?? null,
+        title: c.title ?? "",
+        firstAuthor: c.authors?.[0]?.name ?? "",
+        authorCount: c.authors?.length ?? 0,
+        year: c.year ?? null,
+        citations: c.citationCount ?? null,
+        journal: c.venue || null,
+      })),
+    };
+  }
+
+  return { resolve, paperInfo, bibtex, listing, papers, citing, citedBy };
 }
 
 export type Lookup = ReturnType<typeof createLookup>;
@@ -496,4 +570,9 @@ function decodeXml(s: string) {
     if (e[0] !== "#") return named[e.toLowerCase()] ?? m;
     return String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10));
   });
+}
+
+/** INSPIRE titles can hold MathML or HTML ("<math>…<mi>f</mi>…</math>"): their text is enough. */
+export function stripTags(text: string): string {
+  return text.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
 }

@@ -34,3 +34,10 @@ describe("parseAtom", () => {
     expect(p.published.startsWith("2024-12-02")).toBe(true);
   });
 });
+
+import { stripTags } from "./lookup";
+describe("stripTags", () => {
+  it("keeps the text of MathML in titles", () => {
+    expect(stripTags('Bulk viscous matter in <math altimg="x" display="inline"><mrow><mi>f</mi><mo>(</mo><mi>Q</mi><mo>,</mo><mi>T</mi><mo>)</mo></mrow></math> gravity')).toBe("Bulk viscous matter in f(Q,T) gravity");
+  });
+});

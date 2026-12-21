@@ -77,6 +77,26 @@ export class Bibliography {
     return index.scan(await this.layout(pageIndex)).map((c) => ({ rect: c.rect, dest: `${TEXT_DEST}${c.entry.index}` }));
   }
 
+  /**
+   * Every entry of the reference list, in order, each with the destination
+   * its citations use in the text (a hyperref anchor, or one found in the
+   * text), for listing the bibliography and going to where an entry is cited.
+   */
+  async listEntries(): Promise<{ entry: BibEntry; dest: string; index: number }[]> {
+    const refs = await this.references();
+    if (!refs) return [];
+    const anchored = new Map<number, string>();
+    if ((await this.loadAnchors()).size) {
+      for (const [name, entry] of await this.assignAnchors()) if (!anchored.has(entry.index)) anchored.set(entry.index, name);
+    }
+    return Promise.all(
+      refs.entries.map(async (e) => {
+        const dest = anchored.get(e.index) ?? `${TEXT_DEST}${e.index}`;
+        return { entry: await this.toBibEntry(e, dest), dest, index: e.index };
+      }),
+    );
+  }
+
   /** The parsed reference list, if one was found. */
   references() {
     this.refs ??= parseReferences(this.doc.numPages, (i) => this.layout(i), () => this.firstAnchoredLine()).catch((err) => {

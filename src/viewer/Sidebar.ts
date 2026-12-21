@@ -1,6 +1,7 @@
 // The sidebar, collapsed by default: the main paper's table of contents (its
 // PDF outline), the history of papers opened, and sync between devices.
-import { backend } from "../backend";
+import { backend, type CitingPaper } from "../backend";
+import { setTex } from "../listing/tex";
 import type { DocumentView } from "./DocumentView";
 import { div } from "./PageView";
 import { clearReadingLog, onReadingLogChange, readingLog, type ReadEntry } from "./readingLog";
@@ -9,7 +10,7 @@ import { notesFor, onNotesChange } from "../notes/notes";
 import { renderSVG } from "uqr";
 import { canScan, scanQr } from "../sync/scan";
 
-type Tab = "contents" | "history" | "sync";
+type Tab = "contents" | "refs" | "citedby" | "history" | "sync";
 
 interface OutlineItem {
   title: string;
@@ -45,6 +46,8 @@ export class Sidebar {
     const head = div("sidebar-tabs");
     for (const [tab, label] of [
       ["contents", "Contents"],
+      ["refs", "Refs"],
+      ["citedby", "Cited by"],
       ["history", "History"],
       ["sync", "Sync"],
     ] as const) {
@@ -80,8 +83,9 @@ export class Sidebar {
 
     const saved = localStorage.getItem(STATE_KEY);
     // Open again as left, except on a phone, where it would cover the page.
-    const tab: Tab = saved === "history" || saved === "sync" ? saved : "contents";
-    this.setOpen(!narrow() && (saved === "contents" || saved === "history" || saved === "sync"), tab);
+    const tabs: Tab[] = ["contents", "refs", "citedby", "history", "sync"];
+    const tab: Tab = tabs.includes(saved as Tab) ? (saved as Tab) : "contents";
+    this.setOpen(!narrow() && tabs.includes(saved as Tab), tab);
   }
 
   get isOpen() {
@@ -108,15 +112,16 @@ export class Sidebar {
 
   /** The main document changed: its contents replace the old ones. */
   setView(view: DocumentView | undefined) {
+    this.citedByTarget = undefined;
     this.view?.el.removeEventListener("scroll", this.onScroll);
     this.view = view;
     view?.el.addEventListener("scroll", this.onScroll, { passive: true });
-    if (this.isOpen && this.tab === "contents") this.render();
+    if (this.isOpen && this.tab !== "history" && this.tab !== "sync") this.render();
   }
 
   /** Re-reads the contents once the document has loaded. */
   documentLoaded(view: DocumentView) {
-    if (view === this.view && this.isOpen && this.tab === "contents") this.render();
+    if (view === this.view && this.isOpen && this.tab !== "history" && this.tab !== "sync") this.render();
   }
 
   /** Opens the sidebar on a tab (say, Sync from the listing). */
@@ -126,9 +131,159 @@ export class Sidebar {
 
   private render() {
     this.marks = [];
+    this.refsObserver?.disconnect();
     if (this.tab === "contents") void this.renderContents();
+    else if (this.tab === "refs") void this.renderReferences();
+    else if (this.tab === "citedby") void this.renderCitedBy();
     else if (this.tab === "history") this.renderHistory();
     else this.renderSync();
+  }
+
+  // --- References: the paper's bibliography --------------------------------------------
+
+  private refsObserver?: IntersectionObserver;
+
+  private async renderReferences() {
+    const view = this.view;
+    if (!view?.doc) return void this.body.replaceChildren(note(view ? "Loading…" : "Open a paper to see its references here."));
+    this.body.replaceChildren(note("Reading the reference list…"));
+    const refs = await view.references();
+    if (view !== this.view || this.tab !== "refs") return;
+    if (!refs.length) return void this.body.replaceChildren(note("No reference list found in this PDF."));
+    const head = div("sidebar-subhead");
+    const counts = { arxiv: 0, ads: 0, missing: 0 };
+    const updateHead = () => {
+      const done = counts.arxiv + counts.ads + counts.missing;
+      head.textContent = `${refs.length} references${done ? ` · ${counts.arxiv} on arXiv${counts.ads ? ` · ${counts.ads} ADS only` : ""}${counts.missing ? ` · ${counts.missing} not found` : ""}` : ""}`;
+    };
+    updateHead();
+    const ul = document.createElement("ul");
+    ul.className = "refs-list";
+    // Looked up as they scroll into view, one after another.
+    let chain: Promise<unknown> = Promise.resolve();
+    this.refsObserver = new IntersectionObserver(
+      (seen) => {
+        for (const e of seen) {
+          if (!e.isIntersecting) continue;
+          const li = e.target as HTMLElement & { resolve?: () => Promise<void> };
+          this.refsObserver!.unobserve(li);
+          chain = chain.then(() => li.resolve?.());
+        }
+      },
+      { root: this.body, rootMargin: "200px" },
+    );
+    for (const { entry, dest } of refs) {
+      const li = document.createElement("li") as HTMLLIElement & { resolve?: () => Promise<void> };
+      const text = div("ref-text");
+      text.textContent = entry.label ? `[${entry.label}] ${entry.text}` : entry.text;
+      const status = div("ref-status");
+      status.textContent = "…";
+      li.append(text, status);
+      li.resolve = async () => {
+        const [res, cited] = await Promise.all([view.lookup(dest).catch(() => null), view.citedAt(dest)]);
+        if (view !== this.view) return;
+        const actions: HTMLElement[] = [];
+        if (cited) {
+          const show = button("Show ↓", "Go to where the paper cites it, and open it there", () => {
+            void view.openCitation(dest);
+            if (narrow()) this.setOpen(false, this.tab);
+          });
+          actions.push(show);
+        }
+        if (res?.status === "found") {
+          counts.arxiv++;
+          status.textContent = `arXiv:${res.arxivId}`;
+          status.className = "ref-status found";
+          actions.push(
+            button("Open ↗", "Open it as the main paper", () => this.opts.onOpenArxiv(res.arxivId)),
+            link("abs ↗", `https://arxiv.org/abs/${res.arxivId}`),
+          );
+        } else if (res?.bibcode) {
+          counts.ads++;
+          status.textContent = "Published, not on arXiv";
+          status.className = "ref-status ads";
+          actions.push(link("ADS ↗", `https://ui.adsabs.harvard.edu/abs/${encodeURIComponent(res.bibcode)}/abstract`));
+        } else {
+          counts.missing++;
+          status.textContent = res?.status === "error" ? "Lookup failed" : "Not found";
+          status.className = "ref-status missing";
+        }
+        updateHead();
+        const row = div("ref-actions");
+        row.append(...actions);
+        status.append(row);
+      };
+      this.refsObserver.observe(li);
+      ul.append(li);
+    }
+    this.body.replaceChildren(head, ul);
+  }
+
+  // --- Cited by ---------------------------------------------------------------------------
+
+  /** A paper other than the main one (from a panel's "Cited by"), until the main one changes. */
+  private citedByTarget?: { arxivId: string; title: string };
+
+  /** Shows who cites a paper (a panel's): opens the sidebar on Cited by. */
+  showCitedBy(arxivId: string, title: string) {
+    this.citedByTarget = arxivId === this.view?.paperId ? undefined : { arxivId, title };
+    this.setOpen(true, "citedby");
+  }
+
+  private async renderCitedBy() {
+    const target = this.citedByTarget ?? (this.view?.paperId ? { arxivId: this.view.paperId, title: "" } : null);
+    if (!target) return void this.body.replaceChildren(note("Open an arXiv paper to see who cites it."));
+    const head = div("sidebar-subhead");
+    head.textContent = "Looking up citations…";
+    const parts: HTMLElement[] = [];
+    if (this.citedByTarget) {
+      const about = div("citedby-about");
+      about.textContent = target.title || `arXiv:${target.arxivId}`;
+      const back = button("← The main paper", "Who cites the paper you are reading", () => {
+        this.citedByTarget = undefined;
+        this.render();
+      });
+      back.classList.add("quiet");
+      parts.push(about, back);
+    }
+    const ul = document.createElement("ul");
+    ul.className = "citedby-list";
+    const more = button("More", "The next 25", () => void load());
+    more.hidden = true;
+    let page = 0;
+    const load = async () => {
+      more.hidden = true;
+      try {
+        const r = await backend.citedBy(target.arxivId, page);
+        page++;
+        head.textContent = r.total !== null ? `Cited by ${r.total.toLocaleString("en")} (${r.source}), newest first` : `Citing papers (${r.source})`;
+        for (const c of r.papers) ul.append(this.citingItem(c));
+        if (!r.papers.length && page === 1) ul.append(note("No citations found yet."));
+        more.hidden = r.papers.length < 25 || (r.total !== null && page * 25 >= r.total);
+      } catch (err) {
+        head.textContent = `Could not look up citations: ${err instanceof Error ? err.message : err}`;
+      }
+    };
+    this.body.replaceChildren(...parts, head, ul, more);
+    await load();
+  }
+
+  private citingItem(c: CitingPaper) {
+    const li = document.createElement("li");
+    const title = div("citedby-title");
+    setTex(title, c.title || "(untitled)");
+    const meta = div("history-meta");
+    const m = /^([^,]+),\s*(.+)$/.exec(c.firstAuthor);
+    const name = m ? `${m[2]} ${m[1]}` : c.firstAuthor;
+    const others = c.authorCount > 1 && !/Collaboration$/.test(name) ? ` and ${c.authorCount - 1} other${c.authorCount > 2 ? "s" : ""}` : "";
+    meta.textContent = [name + others, c.year, c.journal, c.citations !== null ? `${c.citations} citations` : ""].filter(Boolean).join(" · ");
+    li.append(title, meta);
+    if (c.arxivId) {
+      const row = div("ref-actions");
+      row.append(button("Open ↗", "Open it as the main paper", () => this.opts.onOpenArxiv(c.arxivId!)), link("abs ↗", `https://arxiv.org/abs/${c.arxivId}`));
+      li.append(row);
+    }
+    return li;
   }
 
   /** Sync between devices: pairing by QR code or link, and its status. */
@@ -415,6 +570,15 @@ function note(text: string) {
   p.className = "sidebar-note";
   p.textContent = text;
   return p;
+}
+
+function link(text: string, href: string) {
+  const a = document.createElement("a");
+  a.textContent = text;
+  a.href = href;
+  a.target = "_blank";
+  a.rel = "noopener";
+  return a;
 }
 
 function button(text: string, title: string, onClick: () => void) {
