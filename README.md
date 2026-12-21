@@ -143,9 +143,11 @@ under `syncs/`, apart from swipe's.
   saves the paper you are reading. Your papers stay in this browser, or
   follow you across devices once you sign in under **Sync** (see above).
 - **Where the citation points.** When the sentence citing a paper matches a
-  passage of it clearly (a quoted number, a phrase), the panel opens there,
-  highlighted; **Match 1/3 ›** steps through the other likely places and
-  **Top ↑** goes to the start. Citations "e.g." or in a group open at the start.
+  passage of it clearly (a quoted number, a phrase), the panel offers
+  **Match ↓**: it goes there, highlighted, and steps on through the other
+  likely places (**Match 1/3 ›**); **Top ↑** goes back to the start. The paper
+  itself always opens at its start. Citations "e.g." or in a group get no
+  match.
 - **Citations.** Click one to open the cited paper under the line. Panel
   actions: **Open ↗** makes it the main document (Back returns to the citing
   paper, at the same place), **BibTeX** copies its BibTeX (INSPIRE's when

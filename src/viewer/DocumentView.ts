@@ -559,11 +559,12 @@ export class DocumentView implements PageHost {
   }
 
   /**
-   * Opens the cited paper at the passage the citation is about, when one
-   * matches the citing sentence clearly enough; "Match" steps through the
-   * runners-up and "Top" goes back to the start.
+   * Finds the passage of the cited paper the citation is about, when one
+   * matches the citing sentence clearly enough, and offers it: "Match ↓"
+   * goes there (and on to the runners-up), "Top ↑" back to the start. The
+   * paper itself opens at its start.
    */
-  private async jumpToPassage(open: OpenPanel, child: DocumentView, entry: BibEntry | null, actions: PanelAction[]) {
+  private async offerPassage(open: OpenPanel, child: DocumentView, entry: BibEntry | null, actions: PanelAction[]) {
     if (!this.bib) return;
     const context = citingContext(await this.bib.layout(open.page.index), open.link.rect);
     // Citations "e.g." or in a group are to the work as a whole.
@@ -574,33 +575,40 @@ export class DocumentView implements PageHost {
     if (query.size < 2) return;
     const matches = await child.findPassages(query);
     if (localStorage.getItem("inline:debug")) console.debug("passage", JSON.stringify({ context, query: [...query].slice(0, 25), matches: matches.map((m) => [m.passage.pageIndex + 1, m.score.toFixed(1), m.terms.slice(0, 6)]) }));
-    await open.opened;
-    // Not when the reader has moved on, or already scrolled the paper.
-    if (this.open !== open || !matches.length || child.el.scrollTop > 40) return;
-    let index = 0;
-    const show = () => {
-      child.showPassage(matches[index].passage);
+    if (this.open !== open || !matches.length) return;
+    // Offered, not taken: the paper stays where the reader is until "Match".
+    let index = -1;
+    const render = () => {
+      const shown = index >= 0;
+      const many = matches.length > 1;
       open.panel.setActions([
         {
-          label: matches.length > 1 ? `Match ${index + 1}/${matches.length} ›` : "Match",
-          title: `The passage the citation seems to refer to (shared: ${matches[index].terms.slice(0, 6).join(", ")})`,
+          label: !shown ? `Match ↓${many ? ` (${matches.length})` : ""}` : many ? `Match ${index + 1}/${matches.length} ›` : "Match",
+          title: `Show the passage the citation seems to refer to (shared: ${matches[Math.max(0, index)].terms.slice(0, 6).join(", ")})`,
           onClick: () => {
             index = (index + 1) % matches.length;
-            show();
+            child.showPassage(matches[index].passage);
+            render();
           },
         },
-        {
-          label: "Top ↑",
-          title: "The start of the paper",
-          onClick: () => {
-            child.showPassage(null);
-            child.el.scrollTo({ top: 0, behavior: "smooth" });
-          },
-        },
+        ...(shown
+          ? [
+              {
+                label: "Top ↑",
+                title: "The start of the paper",
+                onClick: () => {
+                  child.showPassage(null);
+                  child.el.scrollTo({ top: 0, behavior: "smooth" });
+                  index = -1;
+                  render();
+                },
+              },
+            ]
+          : []),
         ...actions,
       ]);
     };
-    show();
+    render();
   }
 
   /** Passages of this document matching `query`, best first; empty when none stands out. */
@@ -795,7 +803,7 @@ export class DocumentView implements PageHost {
       if (!alive()) return;
       panel.setStatus(`arXiv:${arxivId}`, "ok");
       this.opts.onPaperOpened?.(arxivId);
-      void this.jumpToPassage(open, child, entry, actions);
+      void this.offerPassage(open, child, entry, actions);
     } catch (err) {
       if (!alive()) return;
       panel.setProgress(null);
