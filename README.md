@@ -191,8 +191,8 @@ under `syncs/`, apart from swipe's.
   citing it (INSPIRE, else Semantic Scholar), newest first; a panel's
   **Cited by** shows those of the paper in it.
 - **Highlights and notes.** Select text on a page (of the main paper or one
-  in a panel): **Highlight** or **Note…**. A highlight's marker (✎ for a note)
-  opens it to edit or remove. Notes show on the pages, at the top of the
+  in a panel): **Highlight** or **Note…**. Click a highlight (anywhere on it, or its
+  marker, ✎ for a note) to write a note or **Remove highlight**. Notes show on the pages, at the top of the
   sidebar's Contents, and on the paper's card in Saved; they sync with the
   rest.
 - **Where the citation points.** When the sentence citing a paper matches a

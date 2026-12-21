@@ -42,6 +42,9 @@ interface Layer {
   textLayer?: TextLayer;
 }
 
+/** The highlight each drawn mark belongs to. */
+const annotOfMark = new WeakMap<Element, Annotation>();
+
 const MAX_CANVAS_PIXELS = 16_777_216;
 
 export class PageView {
@@ -243,6 +246,7 @@ export class PageView {
       for (const rect of a.rects) {
         const b = box(rect);
         const mark = div(a.note?.trim() ? "annot-mark noted" : "annot-mark");
+        annotOfMark.set(mark, a);
         Object.assign(mark.style, { left: `${b.left}px`, top: `${b.top}px`, width: `${b.width}px`, height: `${b.height}px` });
         marks.push(mark);
       }
@@ -252,7 +256,7 @@ export class PageView {
       badge.type = "button";
       badge.className = a.note?.trim() ? "annot-badge noted" : "annot-badge";
       badge.textContent = a.note?.trim() ? "✎" : "•";
-      badge.title = a.note?.trim() ? a.note : "Highlight: click to add a note or remove it";
+      badge.title = a.note?.trim() ? a.note : "Highlight: click it to add a note or remove it";
       Object.assign(badge.style, { left: `${last.left + last.width + 2}px`, top: `${last.top + last.height / 2}px` });
       badge.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -339,6 +343,24 @@ export class PageView {
     const badges = div("annot-badges");
     el.append(canvas, annots, text, marks, links, badges);
     const layer = { el, canvas, text, marks, annots, badges, links };
+    // A highlight is clickable all over (it lies under the text, so it is
+    // found by position): a click, not a selection, opens its note.
+    const markAt = (ev: MouseEvent) => {
+      if (!annots.childElementCount || (ev.target as HTMLElement).closest("a, button")) return undefined;
+      return [...annots.children].find((m) => {
+        const r = m.getBoundingClientRect();
+        return ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom;
+      }) as HTMLElement | undefined;
+    };
+    el.addEventListener("click", (ev) => {
+      if (getSelection()?.isCollapsed === false) return;
+      const mark = markAt(ev);
+      const a = mark && annotOfMark.get(mark);
+      if (!mark || !a) return;
+      ev.stopPropagation();
+      this.onAnnotationClick?.(a, mark);
+    });
+    el.addEventListener("mousemove", (ev) => el.classList.toggle("over-annot", !!markAt(ev)), { passive: true });
     pageOfLayer.set(el, this);
     this.drawMarks(layer);
     this.drawAnnotations(layer);

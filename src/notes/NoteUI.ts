@@ -90,7 +90,7 @@ function offer() {
   box.append(highlight, note);
 }
 
-/** A highlight's marker clicked: its note, to write, change, or remove the highlight. */
+/** A highlight (or its marker) clicked: its note, to write, change, or remove the highlight. */
 export function editAnnotation(paperId: string, a: Annotation, anchor: HTMLElement) {
   const box = popover("edit", anchor.getBoundingClientRect());
   const quote = document.createElement("blockquote");
