@@ -20,7 +20,7 @@ import { hideTooltip, showTooltip } from "./tooltip";
  * panel is dark; with more, the shades spread evenly between the two.
  */
 const INK_LIGHT = "#a49cd6";
-const INK_DARK = "#2b2175";
+const INK_DARK = "#4b3f9c";
 
 /** Recolours the open panels after one opens or closes. */
 function recolorPanels() {
