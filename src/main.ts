@@ -13,7 +13,8 @@ import { setupPwa } from "./pwa";
 import { initNoteUI } from "./notes/NoteUI";
 import { keepOffline } from "./viewer/pdfStore";
 import { ListingView, type View } from "./listing/ListingView";
-import { get as libraryGet, list as libraryList, move as libraryMove, onLibraryChange, put as libraryPut } from "./listing/library";
+import { checkSavedUpdates, clearUpdate, get as libraryGet, list as libraryList, move as libraryMove, onLibraryChange, put as libraryPut } from "./listing/library";
+import { citeButton } from "./listing/cite";
 
 const viewer = document.querySelector<HTMLElement>(".viewer")!;
 const form = document.querySelector<HTMLFormElement>(".open-form")!;
@@ -135,7 +136,9 @@ async function show(source: PdfSource, name: string, arxivId?: string, position?
   docName.replaceChildren(title);
   if (arxivId) {
     // The original pages; "?inline=0" keeps the extension from redirecting.
-    docName.append(" ", link("abs ↗", `https://arxiv.org/abs/${arxivId}`), " ", link("PDF ↗", `https://arxiv.org/pdf/${arxivId}?inline=0`), " ", saveToggle(arxivId));
+    docName.append(" ", link("abs ↗", `https://arxiv.org/abs/${arxivId}`), " ", link("PDF ↗", `https://arxiv.org/pdf/${arxivId}?inline=0`), " ", saveToggle(arxivId), " ", citeButton(arxivId, "toolbar-cite"));
+    // Read: a saved paper's "new version / published" note is seen.
+    void clearUpdate(arxivId);
   }
   document.title = `${name} · inline`;
   try {
@@ -218,7 +221,8 @@ function openFromLocation(position?: Position) {
   else if (query) search(query, false);
   else if (params.has("demo")) void show({ url: `${import.meta.env.BASE_URL}samples/demo.pdf` }, "demo.pdf", undefined, position);
   // Home: the papers to triage.
-  else showListing(folder === "saved" || folder === "dismissed" || folder === "foryou" ? folder : "inbox");
+  // (?list=foryou: the old name of Curated, in links and bookmarks.)
+  else showListing(folder === "foryou" ? "curated" : folder === "saved" || folder === "dismissed" || folder === "curated" ? folder : "inbox");
 }
 
 async function openFile(file: File) {
@@ -273,6 +277,8 @@ const keepSaved = () => {
 };
 onLibraryChange(keepSaved);
 keepSaved();
+// Once a day, a little after starting: new versions and journal references of saved papers.
+setTimeout(() => void checkSavedUpdates().catch((err) => console.warn("saved updates:", err)), 8000);
 
 // --- Sidebar: contents and history ------------------------------------------------
 

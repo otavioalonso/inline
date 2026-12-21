@@ -23,6 +23,18 @@ export interface Entry extends ListedPaper {
   /** The reader's tags ("H0 tension", "review"), and when they last changed. */
   tags?: string[];
   tagsChanged?: number;
+  /** Saved papers, checked daily: the latest arXiv version known, and when last checked. */
+  version?: number;
+  checkedAt?: number;
+  /** Something new since it was saved: a new version, or a journal reference. Cleared when read or dismissed. */
+  update?: SavedUpdate;
+}
+
+export interface SavedUpdate {
+  kind: "version" | "journal";
+  /** "v3" or "Mon.Not.Roy.Astron.Soc. 530, 12". */
+  text: string;
+  at: number;
 }
 
 /** What syncing needs of an entry: which folder, as of when. */
@@ -168,7 +180,7 @@ async function fetchNew(force: boolean, minGap: number): Promise<number> {
   return added;
 }
 
-// --- For you ---------------------------------------------------------------------------
+// --- Curated ---------------------------------------------------------------------------
 
 /**
  * The inbox ranked by closeness to the saved and read papers (see
@@ -265,6 +277,51 @@ export async function merge(remote: (ListedPaper & { folder: Folder; changed: nu
   }
   if (n) changed();
   return n;
+}
+
+// --- Updates to saved papers ------------------------------------------------------------
+
+const UPDATES_KEY = "inline:updates-checked";
+/** At most this many papers a day (the least recently checked first), to be gentle with arXiv. */
+const UPDATES_PER_DAY = 60;
+
+/**
+ * Once a day: whether saved papers have a new arXiv version or a journal
+ * reference since they were saved. The first check of a paper only notes
+ * where it stands; later ones flag what changed (`update`).
+ */
+export async function checkSavedUpdates(force = false): Promise<number> {
+  const today = new Date().toISOString().slice(0, 10);
+  if (!force && localStorage.getItem(UPDATES_KEY) === today) return 0;
+  localStorage.setItem(UPDATES_KEY, today);
+  const saved = (await list("saved")).sort((a, b) => (a.checkedAt ?? 0) - (b.checkedAt ?? 0)).slice(0, UPDATES_PER_DAY);
+  if (!saved.length) return 0;
+  const found = await backend.updates(saved.map((e) => ({ arxivId: e.arxivId, version: e.version ?? 0 })));
+  const s = await store("readwrite");
+  let flagged = 0;
+  const now = Date.now();
+  for (const u of found) {
+    const e = await request<Entry | undefined>(s.get(u.arxivId));
+    if (!e) continue;
+    const first = !e.checkedAt;
+    let update = e.update;
+    if (!first && u.version && e.version && u.version > e.version) update = { kind: "version", text: `v${u.version}`, at: now };
+    else if (!first && u.journal && !e.journal) update = { kind: "journal", text: u.journal, at: now };
+    if (update !== e.update) flagged++;
+    s.put({ ...e, version: u.version ?? e.version, journal: u.journal ?? e.journal, checkedAt: now, update });
+  }
+  if (flagged) changed();
+  return flagged;
+}
+
+/** The reader saw it (opened the paper, or dismissed the note). */
+export async function clearUpdate(arxivId: string) {
+  const s = await store("readwrite");
+  const e = await request<Entry | undefined>(s.get(arxivId));
+  if (!e?.update) return;
+  const { update: _seen, ...rest } = e;
+  await request(s.put(rest));
+  changed();
 }
 
 // --- IndexedDB ---------------------------------------------------------------------------

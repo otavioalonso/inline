@@ -79,6 +79,15 @@ export interface PaperInfo {
   inspireId: number | null;
 }
 
+/** What changed about a paper: its latest arXiv version, and its journal reference. */
+export interface PaperUpdate {
+  arxivId: string;
+  /** Latest arXiv version (1, 2, …); null when it could not be told. */
+  version: number | null;
+  /** "Mon.Not.Roy.Astron.Soc. 530, 12", from INSPIRE; null if not published (or unknown). */
+  journal: string | null;
+}
+
 export class LookupError extends Error {}
 
 const STOP_WORDS = new Set(
@@ -121,6 +130,8 @@ export function createLookup(env: LookupEnv) {
   const arxivQueue = throttle(3000); // arXiv asks API clients for 3 s between requests
   const inspireQueue = throttle(400); // INSPIRE allows 15 requests per 5 s
   const adsQueue = throttle(300);
+  // Probing arXiv's PDF links for a next version (the web build): gently.
+  const pdfProbeQueue = throttle(1000);
 
   const INSPIRE_FIELDS =
     "control_number,arxiv_eprints,titles,publication_info,first_author,author_count,abstracts,citation_count,preprint_date,collaborations";
@@ -523,7 +534,47 @@ export function createLookup(env: LookupEnv) {
     };
   }
 
-  return { resolve, paperInfo, bibtex, listing, papers, citing, citedBy, search };
+  /**
+   * The latest version and journal reference of papers, given the version
+   * already known (0: none). Versions from the arXiv API where it can be
+   * called; else by asking arXiv whether the next version's PDF exists (its
+   * PDF links are open to web pages). Journals from INSPIRE.
+   */
+  async function updates(items: { arxivId: string; version: number }[]): Promise<PaperUpdate[]> {
+    const ids = items.map((i) => i.arxivId.replace(/v\d+$/, ""));
+    const version = new Map<string, number | null>();
+    if (env.arxivApi !== false) {
+      for (let i = 0; i < ids.length; i += 100) {
+        const xml = await arxivQuery(`id_list=${ids.slice(i, i + 100).join(",")}&max_results=100`);
+        for (const m of xml.matchAll(/<id>https?:\/\/arxiv\.org\/abs\/([^<]+?)v(\d+)<\/id>/g)) version.set(m[1], Number(m[2]));
+      }
+    } else {
+      for (const [i, id] of ids.entries()) {
+        let v = Math.max(1, items[i].version);
+        for (;;) {
+          const exists = await pdfProbeQueue(async () => {
+            try {
+              return (await env.fetch(`https://arxiv.org/pdf/${id}v${v + 1}`, { method: "HEAD" })).ok;
+            } catch {
+              return false; // (a missing version answers without CORS headers: a failed fetch)
+            }
+          });
+          if (!exists) break;
+          v++;
+        }
+        version.set(id, v);
+      }
+    }
+    const journal = new Map<string, string | null>();
+    for (let i = 0; i < ids.length; i += 50) {
+      const chunk = ids.slice(i, i + 50);
+      const { papers } = await inspireQuery(chunk.map((id) => `arxiv:${id}`).join(" or "), chunk.length, 0, "mostrecent");
+      for (const p of papers) journal.set(p.arxivId, p.journal);
+    }
+    return ids.map((id) => ({ arxivId: id, version: version.get(id) ?? null, journal: journal.get(id) ?? null }));
+  }
+
+  return { resolve, paperInfo, bibtex, listing, papers, citing, citedBy, search, updates };
 }
 
 export type Lookup = ReturnType<typeof createLookup>;

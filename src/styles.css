@@ -815,11 +815,15 @@ input::placeholder {
   color: var(--muted);
   font-size: 12.5px;
 }
-.listing-cats,
-.listing-refresh {
-  padding: 2px 10px;
-  font-size: 12px;
-  background: var(--glass);
+/* Pull down at the top (touch): check arXiv now. */
+.pull-hint {
+  height: 0;
+  overflow: hidden;
+  display: grid;
+  place-items: end center;
+  color: var(--muted);
+  font-size: 12.5px;
+  transition: height 0.15s ease;
 }
 .listing-cards {
   display: flex;
@@ -1057,6 +1061,9 @@ input::placeholder {
     font-size: 12px;
   }
   .doc-name a {
+    display: none;
+  }
+  .toolbar-cite {
     display: none;
   }
   .toolbar-more {
@@ -1846,3 +1853,113 @@ input::placeholder {
   font-size: 12px;
 }
 
+
+/* Settings (sidebar): arXiv categories, then sync. */
+.settings-section h3 {
+  margin: 14px 10px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.settings-row {
+  display: flex;
+  gap: 6px;
+  margin: 0 10px;
+}
+.settings-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Inbox: a heading per submission day, and where the last visit left off. */
+.day-heading {
+  margin: 6px 4px 10px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+.seen-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 4px 14px;
+  font-size: 12px;
+  color: var(--ink);
+}
+.seen-line::before,
+.seen-line::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--ink) 45%, transparent);
+}
+.card-cross {
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+  font-size: 11px;
+}
+.settings-check {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 4px 10px 0;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.settings-check input {
+  margin-top: 2px;
+  padding: 0;
+}
+
+/* Saved: a new version or a journal reference since saving. */
+.card-update {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  margin: 4px 0 2px;
+  padding: 2px 4px 2px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.card-update button {
+  padding: 0 7px;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1.2;
+}
+.listing-folder.has-news .count::after {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 4px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: 1px;
+}
+/* \cite: on cards, beside abs ↗; in the reader's toolbar, beside Save. */
+/* (Small, like "abs ↗" beside it: on the right of the card's actions.) */
+.card-actions .card-cite {
+  margin-left: auto;
+  padding: 2px 6px;
+  background: transparent;
+  color: var(--muted);
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+}
+.card-actions .card-cite + a {
+  margin-left: 0;
+}
+.toolbar-cite {
+  padding: 2px 9px;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 12px;
+}

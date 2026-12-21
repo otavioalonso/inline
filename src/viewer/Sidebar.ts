@@ -9,6 +9,8 @@ import * as sync from "../sync/sync";
 import { notesFor, onNotesChange } from "../notes/notes";
 import { renderSVG } from "uqr";
 import { canScan, scanQr } from "../sync/scan";
+import { categories, setCategories } from "../listing/library";
+import { hideCrossLists, setHideCrossLists } from "../listing/prefs";
 
 type Tab = "contents" | "citedby" | "history" | "sync";
 
@@ -48,12 +50,12 @@ export class Sidebar {
       ["contents", "Contents"],
       ["citedby", "Cited by"],
       ["history", "History"],
-      ["sync", "Sync"],
+      ["sync", "Settings"],
     ] as const) {
       const b = document.createElement("button");
       b.type = "button";
       b.textContent = label;
-      b.addEventListener("click", () => this.show(tab));
+      b.addEventListener("click", () => this.choose(tab));
       this.tabs.set(tab, b);
       head.append(b);
     }
@@ -85,7 +87,59 @@ export class Sidebar {
     // Open again as left, except on a phone, where it would cover the page.
     const tabs: Tab[] = ["contents", "citedby", "history", "sync"];
     const tab: Tab = tabs.includes(saved as Tab) ? (saved as Tab) : "contents";
-    this.setOpen(!narrow() && tabs.includes(saved as Tab), tab);
+    this.preferred = tab;
+    this.updateTabs();
+    this.setOpen(!narrow() && tabs.includes(saved as Tab), this.tab);
+  }
+
+  /** The tab the reader last picked: shown whenever it applies (a forced switch doesn't change it). */
+  private preferred: Tab = "contents";
+  /** Whether the main paper is cited at all (Cited by shows only then). */
+  private cited = false;
+  private citedFor?: string;
+
+  /**
+   * Only the tabs that have something to show: Contents and Cited by need a
+   * paper (and Cited by, citations); History and Settings are always there.
+   */
+  private updateTabs() {
+    const shown: Record<Tab, boolean> = {
+      contents: !!this.view,
+      citedby: !!this.citedByTarget || (!!this.view?.paperId && this.cited),
+      history: true,
+      sync: true,
+    };
+    for (const [t, b] of this.tabs) b.hidden = !shown[t];
+    // The reader's tab where it applies; else (the papers page, a paper nobody cites) the first that does.
+    const next = shown[this.preferred] ? this.preferred : (["contents", "history"] as Tab[]).find((t) => shown[t])!;
+    if (next === this.tab) return;
+    if (this.isOpen) this.show(next);
+    else this.tab = next;
+  }
+
+  /** A tab picked by the reader (or asked for: Sync from the papers page). */
+  private choose(tab: Tab) {
+    this.preferred = tab;
+    localStorage.setItem(STATE_KEY, tab);
+    this.show(tab);
+  }
+
+  /** Asks (once per paper) whether anyone cites it: INSPIRE's count, as the cards show it. */
+  private checkCited(view: DocumentView | undefined) {
+    const id = view?.paperId;
+    if (id === this.citedFor) return;
+    this.citedFor = id;
+    this.cited = false;
+    if (!id) return;
+    void backend
+      .paperInfo(id)
+      .then((info) => {
+        if (this.citedFor !== id) return;
+        // Unknown to INSPIRE (null): Semantic Scholar may still know; offer the tab.
+        this.cited = info.citations === null || info.citations > 0;
+        this.updateTabs();
+      })
+      .catch(() => {});
   }
 
   get isOpen() {
@@ -94,6 +148,7 @@ export class Sidebar {
 
   toggle() {
     this.setOpen(!this.isOpen, this.tab);
+    if (this.isOpen) localStorage.setItem(STATE_KEY, this.preferred);
   }
 
   private setOpen(open: boolean, tab: Tab) {
@@ -106,7 +161,6 @@ export class Sidebar {
   private show(tab: Tab) {
     this.tab = tab;
     for (const [t, b] of this.tabs) b.classList.toggle("active", t === tab);
-    localStorage.setItem(STATE_KEY, tab);
     this.render();
   }
 
@@ -116,6 +170,8 @@ export class Sidebar {
     this.view?.el.removeEventListener("scroll", this.onScroll);
     this.view = view;
     view?.el.addEventListener("scroll", this.onScroll, { passive: true });
+    this.checkCited(view);
+    this.updateTabs();
     if (this.isOpen && this.tab !== "history" && this.tab !== "sync") this.render();
   }
 
@@ -127,6 +183,7 @@ export class Sidebar {
   /** Opens the sidebar on a tab (say, Sync from the listing). */
   open(tab: Tab) {
     this.setOpen(true, tab);
+    this.choose(tab);
   }
 
   private render() {
@@ -134,7 +191,53 @@ export class Sidebar {
     if (this.tab === "contents") void this.renderContents();
     else if (this.tab === "citedby") void this.renderCitedBy();
     else if (this.tab === "history") this.renderHistory();
-    else this.renderSync();
+    else {
+      this.renderSync();
+      this.body.prepend(this.categoriesSection());
+    }
+  }
+
+  /** Settings: the arXiv categories whose new papers fill the Inbox. */
+  private categoriesSection() {
+    const box = div("settings-section");
+    const h = document.createElement("h3");
+    h.textContent = "arXiv categories";
+    const form = document.createElement("form");
+    form.className = "settings-row";
+    const input = document.createElement("input");
+    input.value = categories().join(" ");
+    input.placeholder = "astro-ph.CO gr-qc";
+    input.setAttribute("aria-label", "arXiv categories to follow, separated by spaces");
+    input.spellcheck = false;
+    const save = document.createElement("button");
+    save.type = "submit";
+    save.textContent = "Save";
+    const hint = document.createElement("p");
+    hint.className = "sidebar-note";
+    hint.textContent = "New papers in these categories (cross-lists included) fill the Inbox. Separate them with spaces.";
+    form.append(input, save);
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      const list = input.value.split(/[\s,]+/).filter((c) => /^[a-z-]+(\.[A-Za-z-]+)?$/.test(c));
+      if (!list.length) return void (hint.textContent = "No valid category: try astro-ph.CO, gr-qc, hep-ph…");
+      setCategories(list);
+      input.value = list.join(" ");
+      hint.textContent = "Saved. The Inbox fetches them now.";
+      window.dispatchEvent(new CustomEvent("inline:categories-changed"));
+    });
+    // Cross-lists: papers whose main category is another one.
+    const cross = document.createElement("label");
+    cross.className = "settings-check";
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = !hideCrossLists();
+    check.addEventListener("change", () => setHideCrossLists(!check.checked));
+    cross.append(check, " Show cross-lists (papers from other categories, marked “cross-list”)");
+    box.append(h, form, hint, cross);
+    const syncHead = document.createElement("h3");
+    syncHead.textContent = "Sync";
+    box.append(syncHead);
+    return box;
   }
 
   // --- Cited by ---------------------------------------------------------------------------
@@ -145,6 +248,8 @@ export class Sidebar {
   /** Shows who cites a paper (a panel's): opens the sidebar on Cited by. */
   showCitedBy(arxivId: string, title: string) {
     this.citedByTarget = arxivId === this.view?.paperId ? undefined : { arxivId, title };
+    if (!this.citedByTarget) this.cited = true;
+    this.updateTabs();
     this.setOpen(true, "citedby");
   }
 
@@ -439,23 +544,10 @@ export class Sidebar {
       return void this.body.replaceChildren(note("Papers you open, as the main paper or inline, are listed here."));
     }
     const tools = div("sidebar-tools");
-    const copy = button(`Copy BibTeX (${Math.min(entries.length, 50)})`, "BibTeX of the 50 most recent papers", async () => {
-      copy.textContent = "Fetching BibTeX…";
-      try {
-        const ids = entries.slice(0, 50).map((e) => e.arxivId);
-        const bibs: string[] = [];
-        for (const id of ids) bibs.push(await backend.bibtex(id).catch(() => `% arXiv:${id}: BibTeX not found`));
-        await navigator.clipboard.writeText(bibs.join("\n\n"));
-        copy.textContent = "Copied ✓";
-      } catch {
-        copy.textContent = "Copy failed";
-      }
-      setTimeout(() => (copy.textContent = `Copy BibTeX (${Math.min(entries.length, 50)})`), 2000);
-    });
     const clear = button("Clear", "Forget the history", () => {
       if (confirm("Clear the history of opened papers?")) clearReadingLog();
     });
-    tools.append(copy, clear);
+    tools.append(clear);
     const ul = document.createElement("ul");
     ul.className = "history";
     for (const e of entries) ul.append(this.historyItem(e));

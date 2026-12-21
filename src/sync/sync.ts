@@ -12,6 +12,7 @@
 //   library/{id}    a paper's folder, when it was moved, and its record
 //   history/{id}    when the reader opened it, from where, how often
 //   settings/main   followed arXiv categories
+//   settings/prefs  Inbox seen up to, cross-lists shown or not
 //   notes/{id}      a paper's highlights and notes
 // Each device uploads what changed locally and listens for what changed
 // elsewhere since it last looked; the latest change wins.
@@ -22,6 +23,7 @@ import * as library from "../listing/library";
 import { categories, categoriesChangedAt, setCategories, type Entry } from "../listing/library";
 import { mergeReads, onReadingLogChange, pendingReads, readsUploaded, type ReadEntry } from "../viewer/readingLog";
 import { mergeNotes, notesUploaded, onNotesChange, pendingNotes, type Annotation } from "../notes/notes";
+import { mergePrefs, onPrefsChange, prefs, prefsChangedAt, type Prefs } from "../listing/prefs";
 
 export interface FirebaseConfig {
   apiKey: string;
@@ -320,6 +322,16 @@ async function attach(key: string, s: Sdk) {
       fail,
     ),
   );
+  stops.push(
+    fs.onSnapshot(
+      fs.doc(db, "syncs", key, "settings", "prefs"),
+      (snap) => {
+        const d = snap.data() as Partial<Prefs> | undefined;
+        if (d) mergePrefs(d);
+      },
+      fail,
+    ),
+  );
   const notesCol = fs.collection(db, "syncs", key, "notes");
   stops.push(
     fs.onSnapshot(
@@ -336,7 +348,8 @@ async function attach(key: string, s: Sdk) {
   stops.push(() => void offNotes());
   const offLib = library.onLibraryChange(schedulePush);
   const offLog = onReadingLogChange(schedulePush);
-  stops.push(() => void offLib(), () => void offLog());
+  const offPrefs = onPrefsChange(schedulePush);
+  stops.push(() => void offLib(), () => void offLog(), () => void offPrefs());
   schedulePush();
 }
 
@@ -364,8 +377,10 @@ async function push() {
     const reads = pendingReads();
     const catAt = categoriesChangedAt();
     const pushSettings = catAt > since(uid, "settings-pushed");
+    const prefsAt = prefsChangedAt();
+    const pushPrefs = prefsAt > since(uid, "prefs-pushed");
     const notes = pendingNotes();
-    if (!entries.length && !reads.length && !pushSettings && !notes.length) return;
+    if (!entries.length && !reads.length && !pushSettings && !notes.length && !pushPrefs) return;
     setState({ status: "syncing" });
     // Firestore batches hold up to 500 writes.
     for (let i = 0; i < entries.length; i += 400) {
@@ -401,6 +416,10 @@ async function push() {
     if (pushSettings) {
       await fs.setDoc(fs.doc(db, "syncs", key, "settings", "main"), { categories: categories(), at: catAt });
       setSince(uid, "settings-pushed", catAt);
+    }
+    if (pushPrefs) {
+      await fs.setDoc(fs.doc(db, "syncs", key, "settings", "prefs"), prefs());
+      setSince(uid, "prefs-pushed", prefsAt);
     }
     synced();
   } catch (err) {

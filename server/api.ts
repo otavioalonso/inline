@@ -15,6 +15,7 @@
 //   GET /api/citing?ids=a,b&since=    recent papers citing them (INSPIRE)
 //   GET /api/citedby?arxiv=&page=     papers citing one, newest first
 //   GET /api/search?q=&page=          search (INSPIRE), papers on arXiv
+//   GET /api/updates?items=id:v,…      latest arXiv version and journal of papers
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -94,6 +95,18 @@ export function createApi(root: string) {
         const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean).slice(0, 50);
         for (const id of ids) if (!ARXIV_ID.test(id)) throw new BadRequest(`not an arXiv id: ${id}`);
         return json(res, await lookup.papers(ids));
+      }
+      if (url.pathname === "/api/updates") {
+        const items = (url.searchParams.get("items") ?? "")
+          .split(",")
+          .filter(Boolean)
+          .slice(0, 200)
+          .map((x) => {
+            const [arxivId, v] = x.split(":");
+            return { arxivId, version: Number(v) || 0 };
+          })
+          .filter((i) => /^[\w.\/-]+$/.test(i.arxivId));
+        return json(res, await lookup.updates(items));
       }
       if (url.pathname === "/api/search") {
         const q = (url.searchParams.get("q") ?? "").slice(0, 300);

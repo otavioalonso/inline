@@ -5,20 +5,22 @@
 import { prefetchPdf } from "../viewer/pdfStore";
 import { div } from "../viewer/PageView";
 import { readingLog } from "../viewer/readingLog";
-import { allTags, categories, counts, forYou, get, list, move, onLibraryChange, put, refresh, setCategories, setTags, type Entry, type Folder } from "./library";
+import { citeButton } from "./cite";
+import { allTags, categories, clearUpdate, counts, forYou, get, list, move, onLibraryChange, put, refresh, setTags, type Entry, type Folder } from "./library";
 import { backend } from "../backend";
 import { setTex } from "./tex";
 import { onSyncState, syncState, type SyncState } from "../sync/sync";
 import { install, installOffer, onInstallOffer } from "../pwa";
 import { noteCounts, notesFor } from "../notes/notes";
+import { compareIds, hideCrossLists, inboxSeen, onPrefsChange, setInboxSeen } from "./prefs";
 
 /**
- * What the listing shows: a folder, or "For you", the inbox ranked by what
+ * What the listing shows: a folder, or "Curated", the inbox ranked by what
  * the reader saved and read (a view of the inbox, not a folder: a paper
  * swiped there leaves both). Or "search": INSPIRE's papers for a query,
  * each saved or dismissed where it stands (the card stays, marked).
  */
-export type View = Folder | "foryou" | "search";
+export type View = Folder | "curated" | "search";
 
 export interface ListingOptions {
   /** Opens a paper in the reader. */
@@ -36,13 +38,13 @@ const PAGE = 25;
 const VIEWS: { view: View; label: string; short: string; title: string }[] = [
   { view: "dismissed", label: "← Dismissed", short: "✕", title: "Papers swiped left" },
   { view: "inbox", label: "Inbox", short: "Inbox", title: "All new papers" },
-  { view: "foryou", label: "For you", short: "For you", title: "New papers ranked by what you saved and read" },
+  { view: "curated", label: "Curated", short: "Curated", title: "New papers ranked by what you saved and read" },
   { view: "saved", label: "Saved →", short: "★", title: "Papers swiped right" },
 ];
 /** Where swiping a card sends it, from each box: [left, right]. */
 const TARGETS: Record<View, [Folder, Folder]> = {
   inbox: ["dismissed", "saved"],
-  foryou: ["dismissed", "saved"],
+  curated: ["dismissed", "saved"],
   saved: ["dismissed", "inbox"],
   dismissed: ["inbox", "saved"],
   search: ["dismissed", "saved"],
@@ -61,7 +63,7 @@ export class ListingView {
   /** The bar that stays when scrolling: the sidebar button and the boxes. */
   private bar = div("listing-bar");
   private tabs = div("listing-folders");
-  /** Why each paper is in "For you". */
+  /** Why each paper is in "Curated". */
   private reasons = new Map<string, string[]>();
   /** Saved: the tag shown (from the address, ?tag=…), or all. */
   private tagFilter: string | null = new URLSearchParams(location.search).get("tag");
@@ -84,6 +86,14 @@ export class ListingView {
   private offSync: () => void;
   private offInstall: () => void;
   private installChip = document.createElement("button");
+  /** Inbox: the newest paper it held at the last visit (the "seen" line goes above the first older one). */
+  private seenMark = "";
+  /** While rendering: the day of the last card, whether the line is drawn, how many came before it. */
+  private lastDay = "";
+  private seenLine = false;
+  private newShown = 0;
+  private hidingCross = hideCrossLists();
+  private offPrefs: () => void;
   private syncChip = document.createElement("button");
   /** Search: the library's folder of each paper found (none if not in it). */
   private inLibrary = new Map<string, Folder>();
@@ -124,6 +134,8 @@ export class ListingView {
       },
       { passive: true },
     );
+    this.pullToRefresh();
+    window.addEventListener("inline:categories-changed", this.onCategories);
     this.offChange = onLibraryChange(() => {
       void this.renderTabs();
       if (this.folder === "search") return;
@@ -133,6 +145,11 @@ export class ListingView {
       this.reconcileTimer = window.setTimeout(() => void this.reconcile(), 400);
     });
     this.offSync = onSyncState((st) => this.renderSyncChip(st));
+    this.offPrefs = onPrefsChange(() => {
+      if (this.hidingCross === hideCrossLists() || !this.fresh) return;
+      this.hidingCross = hideCrossLists();
+      void this.reload();
+    });
     this.offInstall = onInstallOffer(() => this.renderInstallChip());
     document.addEventListener("keydown", this.onKey);
     void this.load();
@@ -144,10 +161,52 @@ export class ListingView {
     this.io.disconnect();
     this.offChange();
     this.offSync();
+    this.offPrefs();
     this.offInstall();
     clearTimeout(this.reconcileTimer);
     document.removeEventListener("keydown", this.onKey);
+    window.removeEventListener("inline:categories-changed", this.onCategories);
     clearTimeout(this.toastTimer);
+  }
+
+  /** The boxes filled from arXiv (the others change only by the reader's moves). */
+  private get fresh() {
+    return this.folder === "inbox" || this.folder === "curated";
+  }
+
+  private onCategories = () => this.fresh && void this.checkArxiv(true);
+
+  /** On a touch screen, at the top of the Inbox or Curated: pull down to check arXiv now. */
+  private pullToRefresh() {
+    const hint = div("pull-hint");
+    this.el.prepend(hint);
+    let start: number | null = null;
+    let dy = 0;
+    const THRESHOLD = 70;
+    this.el.addEventListener(
+      "touchstart",
+      (e) => {
+        start = this.fresh && this.el.scrollTop <= 0 && e.touches.length === 1 ? e.touches[0].clientY : null;
+        dy = 0;
+      },
+      { passive: true },
+    );
+    this.el.addEventListener(
+      "touchmove",
+      (e) => {
+        if (start === null) return;
+        dy = e.touches[0].clientY - start;
+        if (dy <= 0 || this.el.scrollTop > 0) return void (hint.style.height = "0px");
+        hint.style.height = `${Math.min(dy * 0.5, 56)}px`;
+        hint.textContent = dy > THRESHOLD ? "↻ Release to check arXiv" : "↓ Pull to check arXiv";
+      },
+      { passive: true },
+    );
+    this.el.addEventListener("touchend", () => {
+      if (start !== null && dy > THRESHOLD && this.el.scrollTop <= 0) void this.checkArxiv(true);
+      start = null;
+      hint.style.height = "0px";
+    });
   }
 
   private get memoryKey() {
@@ -183,34 +242,69 @@ export class ListingView {
     return this.searching;
   }
 
+  /** Empties the cards (and what rendering them keeps track of). */
+  private resetCards() {
+    this.cards.replaceChildren();
+    this.shown = 0;
+    this.lastDay = "";
+    this.seenLine = false;
+    this.newShown = 0;
+  }
+
+  /** The same box afresh: its papers again (a setting changed). */
+  private async reload() {
+    this.entries = await this.entriesOf(this.folder);
+    if (this.destroyed) return;
+    this.resetCards();
+    this.renderMore();
+    void this.renderTabs();
+  }
+
+  /** A paper cross-listed into the followed categories from another one (its primary). */
+  private isCross(e: Entry) {
+    return !!e.primary && !categories().some((c) => e.primary === c || (!c.includes(".") && e.primary.startsWith(`${c}.`)));
+  }
+
+  /** The Inbox is seen: up to its newest paper, for the line at the next visit (on every device). */
+  private async markSeen() {
+    const all = await list("inbox");
+    const newest = all.reduce((m, e) => (!m || compareIds(e.arxivId, m) > 0 ? e.arxivId : m), "");
+    if (newest) setInboxSeen(newest);
+  }
+
   private async load() {
+    // Captured before this visit moves it on.
+    if (this.folder === "inbox") this.seenMark = inboxSeen();
     await this.renderTabs();
     if (this.folder === "search") {
-      this.cards.replaceChildren();
-      this.shown = 0;
+      this.resetCards();
       await this.searchMore();
       if (!this.destroyed) this.el.scrollTop = scrollMemory.get(this.memoryKey) ?? 0;
       return;
     }
     this.entries = await this.entriesOf(this.folder);
     if (this.destroyed) return;
-    // (For you's count, now with today's citations.)
-    if (this.folder === "foryou") void this.renderTabs();
-    this.cards.replaceChildren();
-    this.shown = 0;
+    // (Curated's count, now with today's citations.)
+    if (this.folder === "curated") void this.renderTabs();
+    this.resetCards();
     this.renderMore();
     this.el.scrollTop = scrollMemory.get(this.memoryKey) ?? 0;
-    if (this.folder === "inbox" || this.folder === "foryou") void this.checkArxiv(false);
+    if (this.folder === "inbox" || this.folder === "curated") void this.checkArxiv(false);
     else this.setStatus(this.entries.length ? "" : this.folder === "saved" ? (this.tagFilter ? "No saved paper has this tag." : "Swipe a paper right to save it.") : "Nothing dismissed.");
     if (this.folder === "saved") void this.renderTagBar();
   }
 
-  /** A box's papers, in order: "For you" ranked, keeping why; Saved by tag, if one is picked. */
+  /** A box's papers, in order: "Curated" ranked, keeping why; Saved by tag, if one is picked. */
   private async entriesOf(view: View): Promise<Entry[]> {
-    if (view === "saved" && this.tagFilter) return (await list("saved")).filter((e) => e.tags?.includes(this.tagFilter!));
+    // Saved: papers with news (a new version, published) first.
+    const newsFirst = (l: Entry[]) => [...l.filter((e) => e.update), ...l.filter((e) => !e.update)];
+    if (view === "saved") return newsFirst((await list("saved")).filter((e) => !this.tagFilter || e.tags?.includes(this.tagFilter)));
     if (view === "search") return this.entries;
-    if (view !== "foryou") return list(view);
-    const ranked = await forYou();
+    // Cross-lists left out, if the reader chose so (Settings).
+    const keep = (e: Entry) => !hideCrossLists() || !this.isCross(e);
+    if (view === "inbox") return (await list(view)).filter(keep);
+    if (view !== "curated") return list(view);
+    const ranked = (await forYou()).filter((r) => keep(r.entry));
     this.reasons = new Map(ranked.map((r) => [r.entry.arxivId, r.reasons]));
     return ranked.map((r) => r.entry);
   }
@@ -221,38 +315,35 @@ export class ListingView {
     try {
       const added = await refresh(force);
       if (this.destroyed) return;
-      if (added && this.folder === "foryou") {
+      if (added && this.folder === "curated") {
         // New papers change the ranking: show it afresh.
-        this.entries = await this.entriesOf("foryou");
-        this.cards.replaceChildren();
-        this.shown = 0;
-        this.renderMore();
-      } else if (added && !this.shown) {
-        // Nothing shown yet: page through the new ones like any folder.
-        this.entries = await list("inbox");
+        this.entries = await this.entriesOf("curated");
+        this.resetCards();
         this.renderMore();
       } else if (added) {
-        // New papers go above what the reader is looking at.
-        const known = new Set(this.entries.map((e) => e.arxivId));
-        const fresh = (await list("inbox")).filter((e) => !known.has(e.arxivId));
-        this.entries = [...fresh, ...this.entries];
-        for (const e of fresh.reverse()) this.cards.prepend(this.card(e));
-        this.shown += fresh.length;
+        // New papers go above what the reader is looking at (under their day's heading).
+        const before = this.shown;
+        this.entries = await this.entriesOf("inbox");
+        if (this.destroyed) return;
+        this.resetCards();
+        do this.renderMore();
+        while (this.shown < Math.min(before + added, this.entries.length) && this.shown < this.entries.length);
       }
       const forYouEmpty = (await list("saved")).length || readingLog().length
         ? "Nothing new close to your papers today: the Inbox has everything."
-        : "Save or read a few papers: For you then ranks new ones by what you like.";
+        : "Save or read a few papers: Curated then ranks new ones by what you like.";
       // Only what needs saying: the counts are on the boxes, the gestures on the cards.
       this.setStatus(
         this.entries.length
           ? ""
-          : this.folder === "foryou"
+          : this.folder === "curated"
             ? forYouEmpty
             : "The inbox is empty: new papers appear here each day.",
       );
     } catch (err) {
       this.setStatus(`Could not reach arXiv: ${err instanceof Error ? err.message : err}`);
     }
+    if (this.folder === "inbox" && !this.destroyed) void this.markSeen();
   }
 
   // --- Tags (Saved) ---------------------------------------------------------------------
@@ -290,8 +381,7 @@ export class ListingView {
     else params.delete("tag");
     history.replaceState(history.state, "", `?${params}`);
     this.entries = await this.entriesOf(this.folder);
-    this.cards.replaceChildren();
-    this.shown = 0;
+    this.resetCards();
     this.renderMore();
     void this.renderTagBar();
   }
@@ -399,8 +489,8 @@ export class ListingView {
   /** Drops cards of papers that left this folder (moved on another device). */
   private async reconcile() {
     if (this.folder === "search") return;
-    // ("For you" is the inbox: papers that left the inbox leave it.)
-    const here = new Set((await list(this.folder === "foryou" ? "inbox" : this.folder)).map((e) => e.arxivId));
+    // ("Curated" is the inbox: papers that left the inbox leave it.)
+    const here = new Set((await list(this.folder === "curated" ? "inbox" : this.folder)).map((e) => e.arxivId));
     if (this.destroyed) return;
     for (const wrap of this.cardEls()) {
       if (!here.has(wrap.dataset.id!)) {
@@ -408,6 +498,18 @@ export class ListingView {
         this.entries = this.entries.filter((e) => e.arxivId !== wrap.dataset.id);
         this.shown--;
       }
+    }
+    this.tidyHeadings();
+  }
+
+  /** Headings and the "seen" line left with no card under them go. */
+  private tidyHeadings() {
+    for (const el of [...this.cards.children]) {
+      if (!el.classList.contains("day-heading") && !el.classList.contains("seen-line")) continue;
+      let next = el.nextElementSibling;
+      while (next?.classList.contains("leaving")) next = next.nextElementSibling;
+      const orphan = !next || (el.classList.contains("day-heading") && !next.classList.contains("card-wrap")) || (el.classList.contains("seen-line") && next.classList.contains("seen-line"));
+      if (orphan) el.remove();
     }
   }
 
@@ -435,39 +537,26 @@ export class ListingView {
   }
 
   private setStatus(text: string) {
-    const cats = document.createElement("button");
-    cats.type = "button";
-    cats.className = "listing-cats";
-    cats.textContent = categories().join(" · ");
-    cats.title = "arXiv categories to follow";
-    cats.addEventListener("click", () => {
-      const answer = prompt("arXiv categories to follow, separated by spaces:", categories().join(" "));
-      if (answer === null) return;
-      const list = answer.split(/[\s,]+/).filter((c) => /^[a-z-]+(\.[A-Za-z-]+)?$/.test(c));
-      if (list.length) {
-        setCategories(list);
-        void this.checkArxiv(true);
-      }
-    });
-    const reload = document.createElement("button");
-    reload.type = "button";
-    reload.className = "listing-refresh";
-    reload.textContent = "↻";
-    reload.title = "Check arXiv now (r)";
-    reload.addEventListener("click", () => void this.checkArxiv(true));
     const msg = document.createElement("span");
     msg.textContent = text;
     this.renderSyncChip(syncState());
     this.renderInstallChip();
-    const fresh = this.folder === "inbox" || this.folder === "foryou";
-    this.status.replaceChildren(...(fresh ? [cats, reload] : []), msg, this.syncChip, this.installChip);
+    // (The categories are in Settings; arXiv is checked on opening, or with r / a pull down.)
+    this.status.replaceChildren(msg, this.syncChip, this.installChip);
   }
 
   private async renderTabs() {
-    // "For you" counts from what is known here (no network on each move).
+    // "Curated" counts from what is known here (no network on each move).
     const [n, ranked] = await Promise.all([counts(), forYou(false)]);
     if (this.destroyed) return;
-    const count: Record<string, number> = { ...n, foryou: ranked.length };
+    const count: Record<string, number> = { ...n, curated: ranked.length };
+    const news = (await list("saved")).filter((e) => e.update).length;
+    if (this.destroyed) return;
+    if (hideCrossLists()) {
+      count.inbox = (await list("inbox")).filter((e) => !this.isCross(e)).length;
+      count.curated = ranked.filter((r) => !this.isCross(r.entry)).length;
+      if (this.destroyed) return;
+    }
     this.tabs.replaceChildren(
       ...VIEWS.map(({ view, label, short, title }) => {
         const b = document.createElement("button");
@@ -480,6 +569,10 @@ export class ListingView {
         b.querySelector(".long")!.textContent = label;
         b.querySelector(".short")!.textContent = short;
         b.querySelector(".count")!.textContent = String(count[view]);
+        if (view === "saved" && news) {
+          b.classList.add("has-news");
+          b.title = `${title} · ${news} with a new version or newly published`;
+        }
         b.addEventListener("click", () => view !== this.folder && this.opts.onFolder(view));
         return b;
       }),
@@ -494,8 +587,47 @@ export class ListingView {
     }
     this.more.hidden = false;
     const next = this.entries.slice(this.shown, this.shown + PAGE);
-    this.cards.append(...next.map((e) => this.card(e)));
+    const nodes: HTMLElement[] = [];
+    for (const e of next) {
+      if (this.folder === "inbox") {
+        const isNew = !this.seenMark || compareIds(e.arxivId, this.seenMark) > 0;
+        if (isNew) this.newShown++;
+        else if (!this.seenLine && this.seenMark) {
+          // The line only when something new is above it.
+          this.seenLine = true;
+          if (this.newShown) nodes.push(this.seenLineEl());
+        }
+        const day = e.published.slice(0, 10);
+        if (day && day !== this.lastDay) {
+          this.lastDay = day;
+          nodes.push(this.dayHeading(day));
+        }
+      }
+      nodes.push(this.card(e));
+    }
+    this.cards.append(...nodes);
     this.shown += next.length;
+  }
+
+  /** "Today · Fri 18 Dec": the submission day the papers under it share. */
+  private dayHeading(day: string) {
+    const h = div("day-heading");
+    const d = new Date(`${day}T12:00:00`);
+    const today = new Date();
+    today.setHours(12, 0, 0, 0);
+    const ago = Math.round((today.getTime() - d.getTime()) / 86400e3);
+    const date = d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+    h.textContent = ago === 0 ? `Today · ${date}` : ago === 1 ? `Yesterday · ${date}` : date;
+    h.setAttribute("role", "heading");
+    h.setAttribute("aria-level", "2");
+    return h;
+  }
+
+  /** Where the last visit left off: above it, what is new since. */
+  private seenLineEl() {
+    const line = div("seen-line");
+    line.textContent = "Seen at your last visit";
+    return line;
   }
 
   // --- Cards ----------------------------------------------------------------------
@@ -522,6 +654,13 @@ export class ListingView {
     ]
       .filter(Boolean)
       .join(" · ");
+    if (this.fresh && this.isCross(e)) {
+      const cross = document.createElement("span");
+      cross.className = "card-cross";
+      cross.textContent = "cross-list";
+      cross.title = `Cross-listed from ${e.primary} (hide cross-lists in Settings)`;
+      meta.append(cross);
+    }
     const where = this.folder === "search" ? this.inLibrary.get(e.arxivId) : undefined;
     if (where) {
       const badge = document.createElement("span");
@@ -538,7 +677,7 @@ export class ListingView {
     const title = document.createElement("h2");
     title.className = "card-title";
     setTex(title, e.title);
-    const why = this.folder === "foryou" ? (this.reasons.get(e.arxivId) ?? []) : [];
+    const why = this.folder === "curated" ? (this.reasons.get(e.arxivId) ?? []) : [];
     const authors = div("card-authors");
     const shownAuthors = e.authors.slice(0, 8).join(", ");
     authors.textContent = e.authors.length > 8 ? `${shownAuthors} + ${e.authors.length - 8} more` : shownAuthors;
@@ -565,6 +704,25 @@ export class ListingView {
       parts.push(note);
     }
 
+    // Saved papers: a new version or a journal reference since saving.
+    if (e.update && e.folder === "saved") {
+      const up = div(`card-update ${e.update.kind}`);
+      const text = document.createElement("span");
+      text.textContent = e.update.kind === "version" ? `New version: ${e.update.text}` : `Published: ${e.update.text}`;
+      const x = document.createElement("button");
+      x.type = "button";
+      x.textContent = "×";
+      x.title = "Dismiss";
+      x.setAttribute("aria-label", "Dismiss this note");
+      x.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        delete e.update;
+        up.remove();
+        void clearUpdate(e.arxivId);
+      });
+      up.append(text, x);
+      parts.splice(1, 0, up);
+    }
     const tagsRow = this.tagsRow(e);
     if (tagsRow) parts.push(tagsRow);
     // The reader's notes and highlights on this paper.
@@ -624,7 +782,7 @@ export class ListingView {
       b.classList.add("here");
       b.textContent = IN[to];
     }
-    actions.append(btn("Read", "card-read", "Read it here, citations inline (o)", () => this.opts.onOpen(e.arxivId)), moveLeft, moveRight, abs);
+    actions.append(btn("Read", "card-read", "Read it here, citations inline (o)", () => this.opts.onOpen(e.arxivId)), moveLeft, moveRight, citeButton(e.arxivId, "card-cite"), abs);
     parts.push(actions);
     card.append(...parts);
     card.addEventListener("focus", () => (this.focused = this.indexOf(wrap)));
@@ -698,6 +856,7 @@ export class ListingView {
     this.shown--;
     setTimeout(() => {
       wrap.remove();
+      this.tidyHeadings();
       if (focusNext) this.focus(Math.min(index, this.cardEls().length - 1));
       if (this.shown < PAGE) this.renderMore();
     }, 200);
@@ -750,8 +909,7 @@ export class ListingView {
       if (wrap && e) wrap.replaceWith(this.card({ ...e, folder: u.from }));
     } else if (u.from === this.folder) {
       this.entries = await list(this.folder);
-      this.cards.replaceChildren();
-      this.shown = 0;
+      this.resetCards();
       this.renderMore();
       const i = this.entries.findIndex((x) => x.arxivId === u.arxivId);
       if (i >= 0) this.focus(i);
@@ -795,7 +953,7 @@ export class ListingView {
     else if ((key === "o" || (key === "Enter" && t.closest(".card"))) && entry) this.opts.onOpen(entry.arxivId);
     else if (key === " " && t.closest(".card") && current) current.querySelector(".card")!.classList.toggle("expanded");
     else if (key === "u") void this.undoLast();
-    else if (key === "r" && this.folder === "inbox") void this.checkArxiv(true);
+    else if (key === "r" && this.fresh) void this.checkArxiv(true);
     else return;
     ev.preventDefault();
   };

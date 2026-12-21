@@ -1,4 +1,4 @@
-// "For you": the inbox ranked by closeness to what the reader saved and
+// "Curated" (formerly "For you"): the inbox ranked by closeness to what the reader saved and
 // read. Not a folder: papers stay in the inbox until swiped, and swiping one
 // here moves it out of both. Three signals, each with a reason to show:
 //   - text: title and abstract against saved papers (and titles of read
@@ -23,7 +23,7 @@ export interface Ranked {
 }
 
 /**
- * Below this a paper is left out of "For you" (it stays in the inbox).
+ * Below this a paper is left out of "Curated" (it stays in the inbox).
  * Calibrated on a day of astro-ph.CO (150 papers) against five saved
  * cosmology papers: about one in fifteen passes, the H0, BAO and SN ones.
  */

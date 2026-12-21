@@ -2,9 +2,9 @@
 // the browser extension (built with `--mode extension`): the lookup core runs
 // in the page, which the extension's host permissions let call arXiv, INSPIRE
 // and ADS directly; results are cached in localStorage.
-import { createLookup, type CitedBy, type CitingPaper, type ListedPaper, type LookupResult, type PaperInfo } from "./lookup";
+import { createLookup, type CitedBy, type CitingPaper, type ListedPaper, type LookupResult, type PaperInfo, type PaperUpdate } from "./lookup";
 
-export type { CitedBy, CitingPaper, ListedPaper, LookupResult, PaperInfo };
+export type { CitedBy, CitingPaper, ListedPaper, LookupResult, PaperInfo, PaperUpdate };
 
 export interface Backend {
   resolve(kind: "title" | "doi" | "journal", params: Record<string, string>): Promise<LookupResult>;
@@ -20,6 +20,8 @@ export interface Backend {
   citedBy(arxivId: string, page?: number): Promise<CitedBy>;
   /** Search by author, keywords or arXiv id (INSPIRE), 25 a page. */
   search(query: string, page?: number): Promise<{ total: number; papers: ListedPaper[] }>;
+  /** Latest arXiv version and journal reference of papers (versions known so far given). */
+  updates(items: { arxivId: string; version: number }[]): Promise<PaperUpdate[]>;
   pdfUrl(arxivId: string): string;
 }
 
@@ -46,6 +48,7 @@ function serverBackend(): Backend {
     citing: async (ids, since) => (ids.length ? (await get("citing", { ids: ids.join(","), since })).json() : []),
     citedBy: async (arxivId, page = 0) => (await get("citedby", { arxiv: arxivId, page: String(page) })).json(),
     search: async (q, page = 0) => (await get("search", { q, page: String(page) })).json(),
+    updates: async (items) => (items.length ? (await get("updates", { items: items.map((i) => `${i.arxivId}:${i.version}`).join(",") })).json() : []),
     pdfUrl: (arxivId) => `${base}api/arxiv/${arxivId}.pdf`,
   };
 }
@@ -90,6 +93,7 @@ function directBackend(): Backend {
     citing: (ids, since) => lookup.citing(ids, since),
     citedBy: (arxivId, page) => lookup.citedBy(arxivId, page),
     search: (q, page) => lookup.search(q, page),
+    updates: (items) => lookup.updates(items),
     bibtex: (arxivId) => lookup.bibtex(arxivId),
     pdfUrl: (arxivId) => (isFixture(arxivId) ? `${base}fixtures/${arxivId}.pdf` : `https://arxiv.org/pdf/${arxivId}`),
   };

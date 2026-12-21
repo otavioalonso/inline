@@ -19,8 +19,8 @@ starts downloading that paper, so it opens at once when clicked; papers are
 kept in the browser (up to 400 MB) and open instantly the next time.
 Hovering "Fig. 3", "Table 1" or "Eq. (2)" shows a snapshot of it. The ☰
 button opens a sidebar with the paper's contents (its PDF bookmarks, the
-current section marked) and the history of papers you opened, with their
-BibTeX in one click.
+current section marked), the papers citing it, the history of papers you
+opened, and Settings.
 
 ![A citation opened inline](docs/screenshot.png)
 
@@ -104,10 +104,10 @@ free Spark plan: no Cloud Functions.
    npx firebase-tools deploy --only hosting,firestore:rules
    ```
 
-6. On one device, open the site's sidebar, **Sync** tab, and click **Start
+6. On one device, open the site's sidebar, **Settings** tab, and click **Start
    syncing**. (On Firebase Hosting the site reads the project's config
    itself, from `/__/firebase/init.json`; hosted elsewhere, paste it there.) To add another device, scan the QR code it shows
-   with that device's camera (or with **Scan QR code** in its Sync tab), or
+   with that device's camera (or with **Scan QR code** in its Settings tab), or
    open its link there (on a computer or in the
    extension: **Copy link**, then paste it under **Join**). To skip pasting
    the config elsewhere, bake it into the build with a `.env.local` file in
@@ -157,25 +157,41 @@ under `syncs/`, apart from swipe's.
 ### Using it
 
 - **Papers** (the home view, or click *inline*). New submissions in your
-  arXiv categories (astro-ph.CO unless you change it) as cards, to triage
+  arXiv categories (astro-ph.CO unless you change it in the sidebar's
+  **Settings**) as cards, to triage
   the way [swipe](https://github.com/otavioalonso/swipe) does: swipe or drag
   a card right to save it, left to dismiss it; on a keyboard <kbd>j</kbd> /
   <kbd>k</kbd> to move, <kbd>s</kbd> / <kbd>d</kbd> to save or dismiss,
-  <kbd>o</kbd> to open, <kbd>u</kbd> to undo, <kbd>r</kbd> to check arXiv.
+  <kbd>o</kbd> to open, <kbd>u</kbd> to undo. arXiv is checked when you open
+  the Inbox; <kbd>r</kbd>, or pulling down at the top on a phone, checks now.
   **Read** opens the paper here, citations inline; **☆ Save** in the toolbar
   saves the paper you are reading. Your papers stay in this browser, or
-  follow you across devices once you sign in under **Sync** (see above).
-- **For you.** The inbox ranked by what you saved and read: abstracts like
+  follow you across devices once you set up sync in **Settings** (see above).
+- **The Inbox, by day.** Papers come under a heading per submission day
+  ("Fri, Dec 18"), and a line marks where your last visit left off: above
+  it, what is new since. The line follows you across devices (whichever
+  you used last). Papers cross-listed from other categories are marked
+  "cross-list"; **Settings** can hide them.
+- **Curated** (formerly "For you"). The inbox ranked by what you saved and read: abstracts like
   your saved papers', authors you saved more than once, papers citing ones
   you saved (asked of INSPIRE once a day), less of what you dismissed. Each
   card says why ("Like: …", "Author: …", "Cites your saved papers"). It is a
   view of the inbox: a paper swiped there leaves both. The four boxes,
-  ✕ Dismissed · Inbox · For you · ★ Saved, stay in a bar at the top while the
+  ✕ Dismissed · Inbox · Curated · ★ Saved, stay in a bar at the top while the
   rest of the toolbar scrolls away; ☰ joins them there.
 - **Tags.** In Saved, "+ tag" on a card ("H0 tension", "review"; the tags
   in use are offered). The chips above the cards filter by tag (the address
   keeps it), and **BibTeX** fetches the shown papers' entries to download as
   a .bib or copy. Tags sync.
+- **Saved papers' news.** Once a day Inline checks your saved papers for a
+  new arXiv version or a journal reference (INSPIRE's) and notes it on the
+  card ("New version: v3", "Published: MNRAS 530, 12"); those papers come
+  first in Saved, and the Saved box gets a dot. Opening the paper, or ×,
+  clears the note. (About 60 papers a day are checked, the least recently
+  checked first.)
+- **`\cite`.** On every card, and beside Save while reading: copies
+  `\cite{Riess:2021jrx}` with INSPIRE's key, the one in the BibTeX Inline
+  exports.
 - **Search.** The toolbar's one field takes an arXiv id or a PDF link to
   open (the folder in it opens a PDF from your device), or words: those
   search INSPIRE: by author (`a Riess`, or `author: Riess`), by words
@@ -187,7 +203,9 @@ under `syncs/`, apart from swipe's.
   listed. It works on the web version too (no server needed).
 - **Cited by** (sidebar): the papers citing the one you read (INSPIRE,
   else Semantic Scholar), newest first; a panel's **Cited by** shows those
-  of the paper in it.
+  of the paper in it. The sidebar shows only the tabs that apply: on the
+  papers page, History and Settings; Cited by only for a paper that has
+  citations.
 - **Highlights and notes.** Select text on a page (of the main paper or one
   in a panel): **Highlight** or **Note…**. Click a highlight (anywhere on it, or its
   marker, ✎ for a note) to write a note or **Remove highlight**. Notes show on the pages, at the top of the
