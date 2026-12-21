@@ -1,14 +1,24 @@
+/* "Topo": cream paper with a contour map behind the pages, a floating glass
+   toolbar, terracotta for the reader's own paper and ink (purple) for the
+   paper a citation opens inline. */
+
 :root {
-  --chrome: #1e1f22;
-  --chrome-text: #dcdde1;
-  --muted: #9a9ca3;
-  --backdrop: #2b2d31;
-  --panel: #18191c;
-  --panel-backdrop: #34363b;
-  --accent: #4c9bff;
-  --warn: #e5a54b;
-  --toolbar-height: 44px;
-  color-scheme: dark;
+  --text: #2d2a24;
+  --muted: #8b8173;
+  --cream: #f3eee4;
+  --paper-ground: #faf7f0; /* around the pages of a cited paper */
+  --glass: rgb(255 253 248 / 0.86);
+  --glass-strong: rgb(255 253 248 / 0.95);
+  --glass-line: rgb(70 55 30 / 0.12);
+  --chip: rgb(70 55 30 / 0.06);
+  --chip-hover: rgb(70 55 30 / 0.11);
+  --shadow: rgb(80 60 30 / 0.32);
+  --accent: #c8553d;
+  --ink: #4b3f9c;
+  --ok: #2a6f5e;
+  --warn: #b0602a;
+  --serif: "Latin Modern Roman", "CMU Serif", "Computer Modern", Georgia, "Times New Roman", serif;
+  color-scheme: light;
   font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
@@ -21,19 +31,21 @@ body {
   height: 100vh;
   display: flex;
   flex-direction: column;
-  background: var(--backdrop);
-  color: var(--chrome-text);
+  color: var(--text);
+  /* --topo: the paper's contour map, set once drawn. */
+  background: var(--cream) var(--topo, none) center / cover fixed;
 }
 
 button,
 input,
 .file-button {
   font: inherit;
+  font-size: 13px;
   color: inherit;
-  background: #2f3136;
-  border: 1px solid #3c3f45;
-  border-radius: 5px;
-  padding: 3px 10px;
+  background: var(--chip);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  padding: 5px 12px;
 }
 button,
 .file-button {
@@ -41,37 +53,58 @@ button,
 }
 button:hover,
 .file-button:hover {
-  background: #383a40;
+  background: var(--chip-hover);
+}
+input:focus {
+  outline: none;
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: rgb(255 255 255 / 0.7);
+}
+input::placeholder {
+  color: var(--muted);
 }
 
-/* Toolbar ------------------------------------------------------------------- */
+/* Toolbar: a glass pill floating over the pages ----------------------------- */
 
 .toolbar {
-  flex: none;
-  height: var(--toolbar-height);
+  position: fixed;
+  z-index: 50;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100% - 32px);
+  height: 50px;
   display: flex;
   align-items: center;
-  gap: 16px;
-  padding: 0 14px;
-  background: var(--chrome);
-  border-bottom: 1px solid #000;
+  gap: 10px;
+  padding: 0 8px 0 20px;
+  border: 1px solid var(--glass-line);
+  border-radius: 999px;
+  background: var(--glass);
+  backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: 0 14px 40px -10px var(--shadow);
 }
 .brand {
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  flex: none;
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 21px;
   color: var(--accent);
+  margin-right: 4px;
 }
 .open-form {
   display: flex;
   gap: 6px;
 }
 .open-form input {
-  width: 240px;
+  width: 180px;
 }
 .doc-name {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   color: var(--muted);
+  font-size: 13px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -87,7 +120,7 @@ button:hover,
   gap: 4px;
 }
 .nav button {
-  padding: 3px 9px;
+  padding: 4px 10px;
 }
 .find-form {
   display: flex;
@@ -95,17 +128,17 @@ button:hover,
   gap: 4px;
 }
 .find-form input {
-  width: 170px;
+  width: 140px;
 }
 .find-count {
-  min-width: 44px;
+  min-width: 40px;
   color: var(--muted);
   font-size: 12px;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 .find-form button {
-  padding: 3px 7px;
+  padding: 4px 9px;
 }
 .zoom {
   display: flex;
@@ -113,21 +146,28 @@ button:hover,
   gap: 6px;
 }
 .zoom-level {
-  min-width: 48px;
+  min-width: 46px;
   text-align: center;
   color: var(--muted);
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
 
 .access-banner {
-  flex: none;
+  position: fixed;
+  z-index: 49;
+  top: 74px;
+  left: 50%;
+  transform: translateX(-50%);
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 8px 14px;
-  background: #3a2f16;
-  color: #f3dca5;
-  border-bottom: 1px solid #000;
+  padding: 8px 8px 8px 18px;
+  border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
+  border-radius: 999px;
+  background: #fbf1e2;
+  color: #6b4216;
+  box-shadow: 0 10px 30px -12px var(--shadow);
 }
 .access-banner[hidden] {
   display: none;
@@ -140,7 +180,12 @@ button:hover,
   min-height: 0;
 }
 .load-error {
-  padding: 24px;
+  margin: 96px auto 0;
+  width: fit-content;
+  max-width: 70ch;
+  padding: 14px 20px;
+  border-radius: 14px;
+  background: var(--glass-strong);
   color: var(--warn);
 }
 
@@ -151,19 +196,22 @@ button:hover,
   overscroll-behavior: contain;
   /* Opening and closing panels adjusts scrollTop explicitly. */
   overflow-anchor: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(70 55 30 / 0.28) transparent;
 }
 .doc-pages {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
+  gap: 30px;
   width: fit-content;
   min-width: 100%;
-  padding: 24px;
+  padding: 94px 24px 40px; /* clear of the floating toolbar */
 }
+/* A cited paper fills its panel: no margin, a thin gap between pages. */
 .doc-scroll[data-depth]:not([data-depth="0"]) .doc-pages {
   gap: 10px;
-  padding: 12px;
+  padding: 0;
 }
 
 .pdf-page {
@@ -176,7 +224,16 @@ button:hover,
   position: relative;
   overflow: hidden;
   background: #fff;
-  box-shadow: 0 1px 4px rgb(0 0 0 / 0.45);
+  box-shadow: 0 24px 60px -24px var(--shadow), 0 2px 8px rgb(0 0 0 / 0.08);
+}
+.pdf-page.split .slice-top {
+  box-shadow: -24px 0 40px -30px var(--shadow), 24px 0 40px -30px var(--shadow), 0 -2px 8px rgb(0 0 0 / 0.04);
+}
+.pdf-page.split .slice-bottom {
+  box-shadow: -24px 0 40px -30px var(--shadow), 24px 0 40px -30px var(--shadow), 0 24px 60px -24px var(--shadow);
+}
+.doc-scroll[data-depth]:not([data-depth="0"]) .slice {
+  box-shadow: none;
 }
 .page-layer {
   position: absolute;
@@ -207,62 +264,59 @@ button:hover,
   background: rgb(255 200 0 / 0.35);
 }
 .find-mark.active {
-  background: rgb(255 140 0 / 0.55);
-  outline: 2px solid rgb(255 140 0);
+  background: rgb(255 140 0 / 0.5);
+  outline: 2px solid rgb(240 130 0);
 }
 .pdf-link {
   position: absolute;
   pointer-events: auto;
   cursor: pointer;
-  border-radius: 2px;
+  border-radius: 3px;
 }
 .pdf-link:hover {
-  background: rgb(76 155 255 / 0.18);
+  background: rgb(200 85 61 / 0.12);
 }
 .pdf-link.flash {
   animation: flash 1.4s ease-out;
 }
 @keyframes flash {
   0%, 30% {
-    background: rgb(255 140 0 / 0.6);
-    outline: 2px solid rgb(255 140 0);
+    background: rgb(255 140 0 / 0.5);
+    outline: 2px solid rgb(240 130 0);
   }
 }
-.inline-stepper {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  color: var(--muted);
-  white-space: nowrap;
+/* The citation whose paper is open: underlined in the panel's ink. */
+.pdf-link-cite.active,
+.pdf-link.active {
+  background: none;
+  box-shadow: inset 0 -2px 0 var(--ink);
+  border-radius: 0;
 }
-.inline-stepper button {
-  padding: 0 6px;
-  line-height: 16px;
-  background: transparent;
-  border-color: transparent;
-}
-.cite-tooltip-detail {
-  white-space: pre-line;
-}
-.pdf-link-cite.active {
-  background: rgb(76 155 255 / 0.3);
-  outline: 1px solid rgb(76 155 255 / 0.8);
+/* The page's lower half holds a copy of the link layer: its copy of a
+   citation on the cut line would show as a stray bar under the panel. */
+.slice-bottom .pdf-link.active {
+  box-shadow: none;
 }
 
-/* Inline panel ---------------------------------------------------------------- */
+/* Inline panel: the cited paper, set into the page ---------------------------- */
 
 .inline-panel {
   position: relative;
-  z-index: 4; /* the notch overlaps the slice above */
+  z-index: 4; /* the dot overlaps the slice above */
 }
+/* The dot joining the citation to the panel's spine. */
 .inline-panel::before {
   content: "";
   position: absolute;
-  left: calc(var(--notch-x) - 7px);
+  z-index: 3;
+  left: calc(var(--notch-x) - 6px);
   top: -6px;
-  border: 7px solid transparent;
-  border-top: 0;
-  border-bottom: 6px solid var(--accent);
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--ink);
+  border: 2px solid #fffdf8;
+  box-shadow: 0 0 0 1px var(--ink);
 }
 .inline-clip {
   position: absolute;
@@ -270,23 +324,38 @@ button:hover,
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  background: var(--panel);
-  border-top: 2px solid var(--accent);
-  border-bottom: 2px solid var(--accent);
-  box-shadow: inset 0 6px 8px -6px rgb(0 0 0 / 0.8), inset 0 -6px 8px -6px rgb(0 0 0 / 0.8);
+  background: var(--paper-ground);
+  border-left: 6px solid var(--ink);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--ink) 40%, transparent),
+    inset 0 -1px 0 color-mix(in srgb, var(--ink) 40%, transparent);
 }
 .inline-header {
   flex: none;
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  padding: 6px 8px 6px 12px;
-  font-size: 12px;
-  border-bottom: 1px solid #2a2c30;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px 8px 16px;
+  font-size: 13px;
+  background: #f6f1e7;
+  border-bottom: 1px solid var(--glass-line);
+}
+.inline-tag {
+  flex: none;
+  color: var(--ink);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
 }
 .inline-label {
-  color: var(--accent);
-  font-weight: 600;
+  flex: none;
+  color: var(--ink);
+  font-family: var(--serif);
+  font-size: 14.5px;
+}
+.inline-label:empty {
+  display: none;
 }
 .inline-title {
   flex: 1;
@@ -295,14 +364,21 @@ button:hover,
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
+  font-family: var(--serif);
+  font-size: 14.5px;
 }
 .inline-header.expanded .inline-title {
   white-space: normal;
 }
 .inline-status {
   flex: none;
-  color: var(--muted);
+  color: var(--ink);
+  font-family: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, monospace;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
+}
+.inline-status[data-kind="busy"] {
+  color: var(--muted);
 }
 .inline-status[data-kind="busy"]::before {
   content: "";
@@ -310,7 +386,7 @@ button:hover,
   width: 8px;
   height: 8px;
   margin-right: 6px;
-  border: 2px solid var(--muted);
+  border: 2px solid var(--ink);
   border-right-color: transparent;
   border-radius: 50%;
   animation: spin 0.8s linear infinite;
@@ -318,27 +394,48 @@ button:hover,
 .inline-status[data-kind="warn"] {
   color: var(--warn);
 }
+.inline-stepper {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.inline-stepper button {
+  padding: 0 6px;
+  line-height: 18px;
+  background: transparent;
+}
+.inline-stepper button:hover {
+  background: var(--chip);
+}
 .inline-actions {
   display: flex;
-  gap: 8px;
+  gap: 4px;
 }
 .inline-actions a {
-  color: var(--accent);
+  padding: 2px 9px;
+  border-radius: 999px;
+  color: var(--ink);
+  font-size: 12px;
   text-decoration: none;
   white-space: nowrap;
 }
+.inline-actions a:hover {
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+}
 .inline-close {
-  align-self: center;
-  padding: 0 7px;
-  line-height: 18px;
-  font-size: 15px;
+  flex: none;
+  padding: 0 8px;
+  line-height: 22px;
+  font-size: 16px;
   background: transparent;
-  border-color: transparent;
 }
 .inline-progress {
   flex: none;
   height: 2px;
-  background: linear-gradient(to right, var(--accent) calc(var(--progress, 0) * 100%), transparent 0);
+  background: linear-gradient(to right, var(--ink) calc(var(--progress, 0) * 100%), transparent 0);
 }
 .inline-progress[hidden] {
   display: none;
@@ -346,57 +443,67 @@ button:hover,
 .inline-body {
   flex: 1;
   min-height: 0;
-  background: var(--panel-backdrop);
+  background: var(--paper-ground);
 }
 .inline-message {
-  padding: 16px 20px;
-  max-width: 60ch;
+  padding: 16px 22px;
+  max-width: 64ch;
 }
 .inline-message p {
   margin: 0 0 8px;
+}
+.inline-message a {
+  color: var(--ink);
 }
 .muted {
   color: var(--muted);
 }
 .inline-resize {
   flex: none;
-  height: 9px;
+  height: 10px;
   cursor: ns-resize;
   display: grid;
   place-items: center;
-  background: var(--panel);
+  background: var(--paper-ground);
 }
 .inline-resize::after {
   content: "";
-  width: 36px;
+  width: 56px;
   height: 3px;
   border-radius: 2px;
-  background: #4a4d54;
+  background: var(--ink);
+  opacity: 0.4;
 }
 .inline-panel.resizing,
 .inline-panel.resizing * {
   user-select: none;
 }
 
+/* Hover preview of a citation ------------------------------------------------- */
+
 .cite-tooltip {
   position: fixed;
   z-index: 100;
-  padding: 8px 10px;
-  font-size: 12.5px;
-  background: var(--chrome);
-  border: 1px solid #3c3f45;
-  border-radius: 6px;
-  box-shadow: 0 4px 16px rgb(0 0 0 / 0.5);
+  max-width: 520px;
+  padding: 11px 14px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-line);
+  border-radius: 14px;
+  backdrop-filter: blur(20px);
+  box-shadow: 0 24px 60px -12px var(--shadow);
   pointer-events: none;
 }
-
 .cite-tooltip-detail {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid #3c3f45;
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid var(--glass-line);
+  white-space: pre-line;
 }
 .cite-tooltip-detail.ok {
-  color: var(--accent);
+  color: var(--ok);
 }
 .cite-tooltip-detail.muted {
   color: var(--muted);

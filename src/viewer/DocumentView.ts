@@ -341,6 +341,7 @@ export class DocumentView implements PageHost {
     const panel = new InlinePanel({
       height: full,
       notchX: notchX(page, link),
+      tag: target.kind === "cite" ? "Cited" : target.kind === "url" ? "Linked" : TAGS[kind!],
       onClose: () => void this.close(true),
       onResize: (h) => (this.panelHeight = h),
     });
@@ -684,6 +685,8 @@ async function copyText(text: string) {
 }
 
 type DestKind = "figure" | "table" | "equation" | "section" | "other";
+
+const TAGS: Record<DestKind, string> = { figure: "Figure", table: "Table", equation: "Equation", section: "Section", other: "Link" };
 
 function destKind(dest: string | unknown[]): DestKind {
   if (typeof dest !== "string") return "other";

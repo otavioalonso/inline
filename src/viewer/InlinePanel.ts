@@ -13,8 +13,10 @@ export interface PanelAction {
 
 export interface InlinePanelOptions {
   height: number;
-  /** x (CSS px from the panel's left edge) the notch points at: the citation. */
+  /** x (CSS px from the panel's left edge) of the dot under the citation. */
   notchX: number;
+  /** What the panel holds, shown before the title: "Cited", "Figure"… */
+  tag: string;
   onClose(): void;
   onResize(height: number): void;
 }
@@ -25,6 +27,7 @@ export class InlinePanel {
   private progress = div("inline-progress");
   private header!: HTMLDivElement;
   private grip!: HTMLDivElement;
+  private tag = document.createElement("span");
   private label = document.createElement("span");
   private title = document.createElement("span");
   private status = document.createElement("span");
@@ -40,20 +43,22 @@ export class InlinePanel {
     this.progress.hidden = true;
 
     const header = (this.header = div("inline-header"));
+    this.tag.className = "inline-tag";
+    this.tag.textContent = opts.tag;
     this.label.className = "inline-label";
     this.title.className = "inline-title";
     this.status.className = "inline-status";
     this.title.addEventListener("click", () => header.classList.toggle("expanded"));
     const close = button("×", "Close (Esc)", () => opts.onClose());
     close.classList.add("inline-close");
-    header.append(this.label, this.title, this.stepper, this.status, this.actions, close);
+    header.append(this.tag, this.label, this.title, this.stepper, this.status, this.actions, close);
 
     const grip = (this.grip = div("inline-resize"));
     grip.title = "Drag to resize";
     grip.addEventListener("pointerdown", (e) => this.startResize(e, grip));
 
-    // The notch sits above the panel's top edge, so clipping happens on an
-    // inner element rather than on the panel itself.
+    // The dot sits on the panel's top edge, half above it, so clipping
+    // happens on an inner element rather than on the panel itself.
     const clip = div("inline-clip");
     clip.append(header, this.progress, this.body, grip);
     this.el.append(clip);
@@ -122,7 +127,7 @@ export class InlinePanel {
     msg.innerHTML = html;
     this.body.replaceChildren(msg);
     // Measured from the fixed parts: the panel may still be growing.
-    const chrome = this.header.offsetHeight + this.grip.offsetHeight + 4; // 4: top and bottom borders
+    const chrome = this.header.offsetHeight + this.grip.offsetHeight;
     void this.animate(Math.min(this.height, chrome + msg.scrollHeight));
   }
 

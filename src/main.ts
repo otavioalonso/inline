@@ -4,6 +4,7 @@ import { findArxivId } from "./citations/resolve";
 import { backend, isExtension } from "./backend";
 import type { PdfSource } from "./pdf";
 import { DocumentView, type Position } from "./viewer/DocumentView";
+import { topoBackground } from "./viewer/topo";
 
 const viewer = document.querySelector<HTMLElement>(".viewer")!;
 const form = document.querySelector<HTMLFormElement>(".open-form")!;
@@ -62,6 +63,8 @@ async function show(source: PdfSource, name: string, arxivId?: string, position?
     const shown = view;
     await view.load(source);
     if (position && view === shown) view.restore(position);
+    // The paper's own contour map behind the pages, drawn once the first pages are up.
+    setTimeout(() => void drawBackdrop(arxivId ?? name, shown), 300);
   } catch (err) {
     viewer.innerHTML = `<p class="load-error"></p>`;
     viewer.firstElementChild!.textContent = `Could not open ${name}: ${err}`;
@@ -69,6 +72,11 @@ async function show(source: PdfSource, name: string, arxivId?: string, position?
 }
 
 /** Opens an arXiv id, an arXiv URL or any PDF URL typed by the user. */
+async function drawBackdrop(seed: string, shown: DocumentView) {
+  const url = await topoBackground(seed);
+  if (view === shown) document.body.style.setProperty("--topo", `url(${url})`);
+}
+
 function openInput(value: string, push = true, position?: Position) {
   value = value.trim();
   if (!value) return;
