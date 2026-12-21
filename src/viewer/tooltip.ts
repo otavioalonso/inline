@@ -8,7 +8,7 @@ function element() {
     tip.className = "cite-tooltip";
     document.body.append(tip);
   }
-  tip.classList.remove("preview");
+  tip.classList.remove("preview", "card-tip");
   return tip;
 }
 
@@ -23,6 +23,14 @@ export function showTooltip(anchor: HTMLElement, text: string, detail?: { text: 
     tip.append(line);
   }
   place(tip, anchor, 420);
+}
+
+/** Shows `content` as a card (a citation's paper), up to `width` px wide. */
+export function showCard(anchor: HTMLElement, content: HTMLElement[], width = 480) {
+  const tip = element();
+  tip.classList.add("card-tip");
+  tip.replaceChildren(...content);
+  place(tip, anchor, width);
 }
 
 /** Shows a snapshot (a figure, an equation) with a small label above it. */
@@ -41,6 +49,9 @@ function place(tip: HTMLDivElement, anchor: HTMLElement, width: number) {
   const r = anchor.getBoundingClientRect();
   const w = Math.min(width, window.innerWidth - 16);
   tip.style.maxWidth = `${w}px`;
+  // Measured at the left edge: a fixed box shrinks to the room on its right.
+  tip.style.left = "0px";
+  tip.style.top = "0px";
   const x = Math.max(8, Math.min(r.left, window.innerWidth - Math.min(w, tip.offsetWidth) - 8));
   const below = r.bottom + 8 + tip.offsetHeight < window.innerHeight;
   tip.style.left = `${x}px`;

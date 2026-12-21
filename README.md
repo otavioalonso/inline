@@ -90,9 +90,9 @@ Open the printed URL: it opens on the paper listing. You can also:
   paper, at the same place), **BibTeX** copies its BibTeX (INSPIRE's when
   INSPIRE has the paper), **abs ↗** and **ADS ↗** link out. **‹ 2 of 5 ›**
   steps through the other places in the paper citing the same reference.
-- **Hover** a citation to see its reference and the paper it resolves to,
-  with year and citations ("→ Median statistics and the Hubble constant ·
-  arXiv:1105.5206 ⏎ Gang Chen et al. · 2011 · 160 citations"). Astronomy
+- **Hover** a citation for a card: the reference as printed, then the paper
+  it resolves to (title, authors, year, journal, citations, arXiv id and
+  abstract) and whether you saved or opened it before. Astronomy
   references often give only journal, volume and page, so this is the quick
   way to know what is cited. The lookup is kept: clicking afterwards is instant.
 - **Figures, equations, sections.** "Fig. 3", "Eq. (12)", "Section 4.2" open

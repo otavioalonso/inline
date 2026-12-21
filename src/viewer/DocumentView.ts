@@ -12,9 +12,11 @@ import { computeCut } from "./cut";
 import { InlinePanel, type PanelAction } from "./InlinePanel";
 import { citingContext, confident, contextTerms, passages, rank, terms, type Passage, type PassageMatch } from "../citations/passage";
 import type { Line } from "../citations/layout";
-import { cleanTex, metaLine } from "./paperCard";
 import { div, PageView, type PageHost, type PdfLink } from "./PageView";
-import { hideTooltip, showPreview, showTooltip } from "./tooltip";
+import { hideTooltip, showCard, showPreview } from "./tooltip";
+import { citationCard, type CardPaper } from "./citationCard";
+import { get as libraryGet } from "../listing/library";
+import { readingLog } from "./readingLog";
 import { fetchPdf, formatBytes, prefetchPdf } from "./pdfStore";
 import { plausible, previewRegion, renderPage, renderRegion, type PreviewKind } from "./preview";
 
@@ -384,17 +386,23 @@ export class DocumentView implements PageHost {
       if (!entry || !el.matches(":hover")) return;
       const text = entry.label ? `[${entry.label}] ${entry.text}` : entry.text;
       // Astronomy references seldom name the paper: look it up and show it.
-      showTooltip(el, text, { text: "Looking up…", kind: "muted" });
+      const show = (paper: CardPaper) => {
+        if (el.matches(":hover") && this.open?.link !== link) showCard(el, citationCard(text, paper));
+      };
+      show({ status: "looking" });
       const res = await this.resolution(link.dest);
-      if (!el.matches(":hover") || this.open?.link === link) return;
-      showTooltip(el, text, describe(res));
-      // Then title, authors, year and citations of the paper it resolved to.
-      if (res?.status === "found") {
-        // Likely to be opened next: fetch it now, so the panel opens at once.
-        prefetchPdf(res.arxivId);
-        const info = await paperInfo(res.arxivId);
-        if (info && el.matches(":hover") && this.open?.link !== link) showTooltip(el, text, describe(res, info));
+      if (res?.status !== "found") {
+        show({ status: res?.status === "error" ? "error" : "absent", bibcode: res?.bibcode ?? undefined });
+        return;
       }
+      // Likely to be opened next: fetch it now, so the panel opens at once.
+      prefetchPdf(res.arxivId);
+      const known = { status: "found" as const, arxivId: res.arxivId, title: res.title ?? undefined };
+      const [saved, opened] = [libraryGet(res.arxivId).then((e) => e?.folder === "saved").catch(() => false), lastOpened(res.arxivId)];
+      show({ ...known, saved: await saved, opened });
+      // Then title, authors, year, citations and abstract.
+      const info = await paperInfo(res.arxivId);
+      show({ ...known, info, saved: await saved, opened });
     }, 300);
   }
 
@@ -948,6 +956,11 @@ export class DocumentView implements PageHost {
   }
 }
 
+/** When the reader last opened a paper, from the reading log. */
+function lastOpened(arxivId: string): number | undefined {
+  return readingLog().find((e) => e.arxivId === arxivId)?.at;
+}
+
 const infos = new Map<string, Promise<PaperInfo | null>>();
 
 /** What is known about an arXiv paper, cached; null when the lookup fails. */
@@ -1040,16 +1053,6 @@ function adsUrl(bibcode: string) {
 }
 
 /** The hover preview's second line: what the citation resolves to. */
-function describe(res: Resolution | null, info?: PaperInfo): { text: string; kind: "ok" | "muted" } {
-  if (res?.status === "found") {
-    const title = info?.title ?? res.title;
-    const first = `→ ${title ? `${cleanTex(title)} · ` : ""}arXiv:${res.arxivId}`;
-    return { text: info ? `${first}\n${metaLine(info)}` : first, kind: "ok" };
-  }
-  if (res?.bibcode) return { text: `Not on arXiv (${res.bibcode} on ADS)`, kind: "muted" };
-  return { text: res?.status === "error" ? "Lookup failed" : "Not on arXiv", kind: "muted" };
-}
-
 /** x of the citation's centre, which the panel's notch points at. */
 function notchX(page: PageView, link: PdfLink) {
   return page.xOf((link.rect[0] + link.rect[2]) / 2, link.rect[1]);
