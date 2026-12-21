@@ -112,6 +112,21 @@ free Spark plan: no Cloud Functions.
    the config elsewhere, bake it into the build with a `.env.local` file in
    the repository's root (not committed): `VITE_FIREBASE_CONFIG={"apiKey":…}`.
 
+**Deploying on every push to `main`.** `.github/workflows/deploy.yml` tests,
+builds and deploys the site whenever `main` changes (or from the Actions
+tab). It needs a service account allowed to deploy, stored as the GitHub
+secret `FIREBASE_SERVICE_ACCOUNT_INLINE_BE09E`; Firebase's CLI makes both:
+
+```bash
+npx firebase-tools init hosting:github
+```
+
+Choose this repository; it creates the service account and uploads the
+secret. Answer **No** when it offers to write workflows (this one does the
+job), and delete any `.github/workflows/firebase-hosting-*.yml` it wrote all
+the same. For another project, change `projectId` and the secret's name in
+the workflow.
+
 No accounts or passwords: the first device makes a random sync key, and the
 QR code or link carries it, with the project's config, to the others. The
 link is the key, so share it only with your own devices, and keep a copy

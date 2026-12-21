@@ -1,0 +1,47 @@
+# Tests, builds the static site and deploys it to Firebase Hosting on every
+# push to main (and on demand, from the Actions tab). The site reads its
+# Firebase config from Hosting itself, so the build needs none.
+#
+# Needs one repository secret, FIREBASE_SERVICE_ACCOUNT_INLINE_BE09E: a service account
+# key allowed to deploy to Hosting. `npx firebase-tools init hosting:github`
+# creates and stores it (see the README).
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One deploy at a time; a newer push supersedes a running one.
+concurrency:
+  group: deploy-live
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Test
+        run: npm test
+
+      - name: Build the static site
+        run: npm run web
+
+      - name: Deploy to Firebase Hosting
+        uses: FirebaseExtended/action-hosting-deploy@v0
+        with:
+          firebaseServiceAccount: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_INLINE_BE09E }}
+          projectId: inline-be09e
+          channelId: live
