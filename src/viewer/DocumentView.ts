@@ -17,7 +17,12 @@ interface OpenPanel {
   link: PdfLink;
   panel: InlinePanel;
   child?: DocumentView;
+  /** Resolves when the opening animation ends. */
+  opened?: Promise<void>;
 }
+
+/** What a panel shows: a cited paper, an arXiv link, or a place in this document. */
+type Target = { kind: "cite"; dest: string } | { kind: "url"; url: string } | { kind: "internal"; dest: string | unknown[] };
 
 export interface DocumentViewOptions {
   depth: number;
@@ -42,6 +47,8 @@ export class DocumentView implements PageHost {
   /** The lookups that have finished, to open panels at the right size at once. */
   private settled = new Map<string, Resolution | null>();
   private destroyed = false;
+  /** Showing a document another view owns (a panel onto the same paper). */
+  private borrowed = false;
   private io = new IntersectionObserver((entries) => this.onIntersect(entries), {
     root: this.el,
     rootMargin: "50% 0px",
@@ -64,8 +71,18 @@ export class DocumentView implements PageHost {
       void doc.loadingTask.destroy();
       return;
     }
+    await this.showDocument(doc, new Bibliography(doc));
+  }
+
+  /** Shows a document already loaded by another view, without taking it over. */
+  async adopt(doc: PDFDocumentProxy, bib: Bibliography) {
+    this.borrowed = true;
+    await this.showDocument(doc, bib);
+  }
+
+  private async showDocument(doc: PDFDocumentProxy, bib: Bibliography) {
     this.doc = doc;
-    this.bib = new Bibliography(doc);
+    this.bib = bib;
     const pages = await Promise.all(Array.from({ length: doc.numPages }, (_, i) => doc.getPage(i + 1)));
     this.scale = this.fitScaleFor(pages[0].getViewport({ scale: 1 }).width);
     this.pages = pages.map((page, i) => new PageView(page, i, this, this.scale));
@@ -107,7 +124,7 @@ export class DocumentView implements PageHost {
     this.keep.disconnect();
     this.ro.disconnect();
     this.open?.child?.destroy();
-    void this.doc?.loadingTask.destroy();
+    if (!this.borrowed) void this.doc?.loadingTask.destroy();
   }
 
   // --- PageHost ---------------------------------------------------------------
@@ -124,14 +141,18 @@ export class DocumentView implements PageHost {
   onLinkClick(page: PageView, link: PdfLink, el: HTMLElement) {
     clearTimeout(this.hoverTimer);
     hideTooltip();
-    if (link.kind === "internal") return void this.goTo(link.dest);
+    if (link.kind === "internal") {
+      // Title pages and tables of contents link to pages: just go there.
+      if (typeof link.dest === "string" && /^(page\.|Doc-Start)/.test(link.dest)) return void this.goTo(link.dest);
+      return void this.openInline(page, link, el, { kind: "internal", dest: link.dest });
+    }
     if (link.kind === "url") {
       const arxivId = findArxivUrl([link.url]);
-      if (arxivId) return void this.openInline(page, link, el, null, link.url);
+      if (arxivId) return void this.openInline(page, link, el, { kind: "url", url: link.url });
       window.open(link.url, "_blank", "noopener");
       return;
     }
-    void this.openInline(page, link, el, link.dest, null);
+    void this.openInline(page, link, el, { kind: "cite", dest: link.dest });
   }
 
   onLinkHover(_page: PageView, link: PdfLink, el: HTMLElement, entering: boolean) {
@@ -171,7 +192,8 @@ export class DocumentView implements PageHost {
 
   // --- Inline panels ------------------------------------------------------------
 
-  private async openInline(page: PageView, link: PdfLink, linkEl: HTMLElement, dest: string | null, url: string | null) {
+  private async openInline(page: PageView, link: PdfLink, linkEl: HTMLElement, target: Target) {
+    const dest = target.kind === "cite" ? target.dest : null;
     if (this.open?.link === link) return this.close(true);
 
     const cutY = computeCut(textItems(await page.getTextContent()), link.rect);
@@ -194,7 +216,12 @@ export class DocumentView implements PageHost {
     // hover preview), open small: the panel will hold a short message.
     const full = this.panelHeight ?? Math.round(Math.min(900, Math.max(240, this.el.clientHeight * 0.62)));
     const known = dest !== null && this.settled.has(dest) ? this.settled.get(dest) : undefined;
-    const height = known === null || (known && known.status !== "found") ? Math.min(full, 160) : full;
+    const compact = known === null || (known && known.status !== "found");
+    // An equation needs a few lines, not a page.
+    const kind = target.kind === "internal" ? destKind(target.dest) : null;
+    // Figures get more room: they are often taller than a default panel.
+    const tall = Math.round(Math.max(full, this.el.clientHeight * 0.8));
+    const height = compact ? Math.min(full, 160) : kind === "equation" ? Math.min(full, 220) : kind === "figure" || kind === "table" ? tall : full;
     const panel = new InlinePanel({
       height: full,
       notchX: notchX(page, link),
@@ -213,9 +240,77 @@ export class DocumentView implements PageHost {
     const want = Math.max(0, Math.min(panelTop + height + 16 - this.el.clientHeight, panelTop - 72));
     const start = this.el.scrollTop;
     const opened = panel.animate(height, (p) => (this.el.scrollTop = start + want * p));
+    open.opened = opened;
 
-    void this.fill(open, dest, url);
+    if (target.kind === "internal") void this.fillInternal(open, target.dest, await textUnder(page, link.rect));
+    else void this.fill(open, dest, target.kind === "url" ? target.url : null);
     await opened;
+  }
+
+  /** A panel onto this same document, at a figure, equation or section. */
+  private async fillInternal(open: OpenPanel, dest: string | unknown[], linkText: string) {
+    const { panel } = open;
+    const where = await this.locate(dest);
+    if (this.open !== open) return;
+    panel.setEntry(null, describeDest(dest, where?.pageIndex, linkText));
+    if (!where || !this.doc || !this.bib) {
+      panel.setStatus("Target not found", "warn");
+      panel.showMessage("<p>This link points to a place the PDF does not define.</p>");
+      return;
+    }
+    panel.setStatus(`p. ${where.pageIndex + 1}`, "ok");
+    panel.setActions([
+      {
+        label: "Go to ↓",
+        title: "Close this and scroll the document there",
+        onClick: () => {
+          void this.close(false).then(() => this.goTo(dest));
+        },
+      },
+    ]);
+    const child = new DocumentView({ depth: this.opts.depth + 1 });
+    open.child = child;
+    panel.body.replaceChildren(child.el);
+    await child.adopt(this.doc, this.bib);
+    // Placed once the panel has its full height.
+    await open.opened;
+    if (this.open === open) await child.reveal(dest);
+  }
+
+  /** Page and height (PDF y, when given) a destination points to. */
+  private async locate(dest: string | unknown[]): Promise<{ pageIndex: number; y: number | null } | null> {
+    if (!this.doc) return null;
+    const explicit = typeof dest === "string" ? await this.doc.getDestination(dest) : dest;
+    if (!explicit) return null;
+    const [ref, kind, , y] = explicit as [unknown, { name: string }, number | null, number | null];
+    const pageIndex = typeof ref === "number" ? ref : await this.doc.getPageIndex(ref as never).catch(() => -1);
+    if (pageIndex < 0 || pageIndex >= this.doc.numPages) return null;
+    return { pageIndex, y: kind?.name === "XYZ" ? y : null };
+  }
+
+  /**
+   * Scrolls to a destination, placed by what it is: an equation in the
+   * middle; a figure or table above its caption when the target sits at the
+   * caption (LaTeX without hypcap), else at the top; anything else at the top.
+   */
+  async reveal(dest: string | unknown[]) {
+    const where = await this.locate(dest);
+    if (!where) return;
+    const page = this.pages[where.pageIndex];
+    const view = this.el.clientHeight;
+    let at = 0.04; // fraction of the view above the target
+    if (where.y !== null) {
+      const kind = destKind(dest);
+      if (kind === "equation") at = 0.45;
+      else if (kind === "figure" || kind === "table" || kind === "other") {
+        const lines = (await this.bib!.layout(where.pageIndex)).lines;
+        const below = lines.filter((l) => l.y <= where.y! + 2).sort((a, b) => b.y - a.y)[0];
+        // Caption near the bottom, leaving the view to the figure above it.
+        if (below && /^\s*(fig(ure)?|table)\.?\s*[\dIVX]/i.test(below.text)) at = 0.88;
+      }
+    }
+    const offset = where.y !== null ? page.offsetOf(where.y) : 0;
+    this.el.scrollTop = page.el.offsetTop + offset - view * at;
   }
 
   private async fill(open: OpenPanel, dest: string | null, url: string | null) {
@@ -408,6 +503,65 @@ function arxivTitle(id: string): Promise<string | null> {
     titles.set(id, title);
   }
   return title;
+}
+
+type DestKind = "figure" | "table" | "equation" | "section" | "other";
+
+function destKind(dest: string | unknown[]): DestKind {
+  if (typeof dest !== "string") return "other";
+  if (/^(figure|subfigure)\./.test(dest)) return "figure";
+  if (/^table\./.test(dest)) return "table";
+  if (/^(equation|AMS)\./.test(dest)) return "equation";
+  if (/^(chapter|section|subsection|subsubsection|paragraph|appendix)\*?\./.test(dest)) return "section";
+  return "other";
+}
+
+/**
+ * The number a link shows, e.g. "1" in "Equation (1)": of the numbers in the
+ * text runs under the link, the one nearest its centre. Character positions
+ * are estimated within each run, off by a character or two, which picking a
+ * whole number absorbs.
+ */
+async function textUnder(page: PageView, rect: number[]): Promise<string> {
+  const [x1, y1, x2, y2] = [Math.min(rect[0], rect[2]), Math.min(rect[1], rect[3]), Math.max(rect[0], rect[2]), Math.max(rect[1], rect[3])];
+  const centre = (x1 + x2) / 2;
+  let best: { text: string; distance: number } | null = null;
+  for (const it of textItems(await page.getTextContent())) {
+    const [x, y] = [it.transform[4], it.transform[5]];
+    if (y < y1 - 2 || y > y2 + 2 || x > x2 || x + it.width < x1 || !it.str) continue;
+    const per = it.width / it.str.length;
+    for (const m of it.str.matchAll(/[A-Z]?\d+(?:\.\d+)*[a-z]?/g)) {
+      const distance = Math.abs(x + per * (m.index! + m[0].length / 2) - centre);
+      if (distance < (x2 - x1) / 2 + 3 * per && (!best || distance < best.distance)) best = { text: m[0], distance };
+    }
+  }
+  return best?.text ?? "";
+}
+
+/**
+ * "figure.3" → "Figure 3", "equation.2.12" → "Equation (2.12)". The number the
+ * link shows wins over the destination's: hyperref's equation counter
+ * ("equation.2.1") is not always the printed number ("(1)").
+ */
+function describeDest(dest: string | unknown[], pageIndex?: number, linkText = ""): string {
+  const shown = /^\(?([\dA-Z][\w.]*?)\)?$/.exec(linkText.replace(/^(fig(ure)?|table|eq(uation)?|sec(tion)?|§)\.?\s*/i, ""))?.[1];
+  const page = pageIndex !== undefined ? `page ${pageIndex + 1}` : "this paper";
+  if (typeof dest !== "string") return `Linked place, ${page}`;
+  const m = /^([A-Za-z]+)\*?\.(.+)$/.exec(dest);
+  if (!m) return `Linked place, ${page}`;
+  const [, type, number] = m;
+  const names: Record<string, string> = {
+    figure: "Figure", subfigure: "Figure", table: "Table", equation: "Equation", AMS: "Equation",
+    chapter: "Chapter", section: "Section", subsection: "Section", subsubsection: "Section", paragraph: "Paragraph",
+    appendix: "Appendix", Hfootnote: "Footnote", footnote: "Footnote", Item: "Item",
+  };
+  const name = names[type] ?? type.charAt(0).toUpperCase() + type.slice(1);
+  // Sections keep their own number: links to them are often page numbers in
+  // a table of contents.
+  if (shown && name !== "Section") return name === "Equation" ? `Equation (${shown})` : `${name} ${shown}`;
+  // Numbers hyperref makes up for unnumbered things are not worth showing.
+  if (/^\d+$/.test(number) && /^(section|subsection|subsubsection)$/.test(type) && dest.includes("*")) return `${name}, ${page}`;
+  return name === "Equation" ? `Equation (${number})` : `${name} ${number}`;
 }
 
 function adsUrl(bibcode: string) {

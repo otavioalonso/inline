@@ -106,7 +106,8 @@ export class Bibliography {
     return index >= 0 ? { pageIndex, index } : null;
   }
 
-  private layout(pageIndex: number) {
+  /** A page's text lines in reading order (cached). */
+  layout(pageIndex: number) {
     let layout = this.layouts.get(pageIndex);
     if (!layout) {
       layout = (async () => {

@@ -3,6 +3,14 @@
 import type { BibEntry } from "../citations/bibliography";
 import { div } from "./PageView";
 
+export interface PanelAction {
+  label: string;
+  title?: string;
+  href?: string;
+  /** Gets the action's element, e.g. to say "Copied". */
+  onClick?(el: HTMLElement): void;
+}
+
 export interface InlinePanelOptions {
   height: number;
   /** x (CSS px from the panel's left edge) the notch points at: the citation. */
@@ -71,14 +79,24 @@ export class InlinePanel {
     if (fraction !== null) this.progress.style.setProperty("--progress", String(Math.min(1, fraction)));
   }
 
-  setActions(links: { label: string; href: string }[]) {
+  /** Links (`href`) open in a new tab; others run `onClick`. */
+  setActions(actions: PanelAction[]) {
     this.actions.replaceChildren(
-      ...links.map(({ label, href }) => {
+      ...actions.map(({ label, href, onClick, title }) => {
         const a = document.createElement("a");
-        a.href = href;
-        a.target = "_blank";
-        a.rel = "noopener";
         a.textContent = label;
+        if (title) a.title = title;
+        if (href) {
+          a.href = href;
+          a.target = "_blank";
+          a.rel = "noopener";
+        } else {
+          a.href = "#";
+          a.addEventListener("click", (e) => {
+            e.preventDefault();
+            onClick?.(a);
+          });
+        }
         return a;
       }),
     );
