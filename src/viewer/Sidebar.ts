@@ -203,7 +203,24 @@ export class Sidebar {
       `sync-status ${st.status}`,
     );
     box.append(status);
-    const link = sync.pairingLink();
+    if (st.status === "error") {
+      // What is in use, to compare with the console, and a way to change it.
+      const c = sync.firebaseConfig();
+      if (c) {
+        const key = c.apiKey.length > 12 ? `${c.apiKey.slice(0, 6)}…${c.apiKey.slice(-4)}` : c.apiKey;
+        box.append(p(`Project ${c.projectId}, API key ${key}${sync.configPasted() ? "" : " (from the build)"}.`, "sidebar-note sync-detail"));
+        if (sync.configPasted()) {
+          box.append(
+            button("Change Firebase config", "Paste the project's web config again", () => {
+              sync.stopSyncing();
+              sync.setFirebaseConfig(null);
+            }),
+          );
+        }
+      }
+    }
+    // No pairing to offer until sync has worked once.
+    const link = st.status === "error" && !st.lastSync ? null : sync.pairingLink();
     if (link) {
       box.append(p("Add a device: scan this with its camera, or open the link on a computer (Join, in its Sync tab)."));
       const qr = div("sync-qr");

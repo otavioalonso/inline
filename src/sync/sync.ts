@@ -59,6 +59,11 @@ export function onSyncState(fn: (s: SyncState) => void) {
   return () => listeners.delete(fn);
 }
 
+/** Whether the config in use was pasted here (else it came with the build). */
+export function configPasted(): boolean {
+  return localStorage.getItem(CONFIG_KEY) !== null;
+}
+
 /** The Firebase project: from the build (VITE_FIREBASE_CONFIG) or as pasted in the Sync tab. */
 export function firebaseConfig(): FirebaseConfig | null {
   const raw = localStorage.getItem(CONFIG_KEY) ?? (import.meta.env.VITE_FIREBASE_CONFIG as string | undefined);
@@ -72,27 +77,26 @@ export function firebaseConfig(): FirebaseConfig | null {
 }
 
 /**
- * Takes a pasted web config: JSON, or the JavaScript object Firebase's
- * console shows (`const firebaseConfig = { apiKey: "…", … };`).
+ * Takes a pasted web config: JSON, the object Firebase's console shows, or
+ * the console's whole snippet (imports, comments and all). Fields are
+ * picked out by name, so whatever surrounds them does not matter.
  */
 export function parseConfig(text: string): FirebaseConfig | null {
-  const body = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
-  if (!body) return null;
+  // Plain JSON (our own format, which may hold `emulators`).
   try {
-    return JSON.parse(body) as FirebaseConfig;
+    const json = JSON.parse(text.trim()) as FirebaseConfig;
+    if (json?.apiKey && json.projectId) return { ...json, apiKey: json.apiKey.trim(), projectId: json.projectId.trim() };
   } catch {
-    // Unquoted keys and single quotes, as in the console's snippet.
-    const json = body
-      .replace(/\/\/.*$/gm, "")
-      .replace(/([{,]\s*)([A-Za-z_$][\w$]*)\s*:/g, '$1"$2":')
-      .replace(/'([^']*)'/g, '"$1"')
-      .replace(/,\s*}/g, "}");
-    try {
-      return JSON.parse(json) as FirebaseConfig;
-    } catch {
-      return null;
-    }
+    // Not JSON: read the fields below.
   }
+  const field = (name: string) => {
+    const m = new RegExp(`["']?\\b${name}["']?\\s*:\\s*["'\`]([^"'\`]*)["'\`]`).exec(text);
+    return m?.[1].trim() || undefined;
+  };
+  const apiKey = field("apiKey");
+  const projectId = field("projectId");
+  if (!apiKey || !projectId) return null;
+  return { apiKey, projectId, authDomain: field("authDomain") ?? `${projectId}.firebaseapp.com`, appId: field("appId"), site: field("site") };
 }
 
 export function setFirebaseConfig(config: FirebaseConfig | null) {
@@ -367,6 +371,10 @@ export function errorText(err: unknown): string {
     "auth/email-already-in-use": "An account with this email exists: sign in.",
     "auth/weak-password": "Use a password of at least 6 characters.",
     "auth/invalid-email": "That email address does not look right.",
+    "auth/api-key-not-valid.-please-pass-a-valid-api-key.":
+      "Firebase did not accept the API key. Compare it with the console (Project settings → Your apps → Config), and check the key has no restrictions blocking Identity Toolkit in Google Cloud (APIs & Services → Credentials).",
+    "auth/invalid-api-key": "Firebase did not accept the API key: compare it with the console (Project settings → Your apps → Config).",
+    "auth/configuration-not-found": "Authentication is not set up in this project: in the console open Authentication, click Get started, and enable Anonymous.",
     "auth/operation-not-allowed": "Anonymous sign-in is off in this Firebase project (Authentication → Sign-in method → Anonymous).",
     "auth/admin-restricted-operation": "Anonymous sign-in is off in this Firebase project (Authentication → Sign-in method → Anonymous).",
     "auth/network-request-failed": "No connection to Firebase.",

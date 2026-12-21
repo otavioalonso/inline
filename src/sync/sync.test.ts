@@ -20,6 +20,37 @@ const firebaseConfig = {
     expect(c?.projectId).toBe("inline-1");
   });
   it("refuses other text", () => expect(parseConfig("hello")).toBeNull());
+  it("reads the console's full snippet: imports, comments, URLs and all", () => {
+    const full = `// Import the functions you need from the SDKs you need
+import { initializeApp } from "firebase/app";
+import { getAnalytics } from "firebase/analytics";
+// TODO: Add SDKs for Firebase products that you want to use
+// https://firebase.google.com/docs/web/setup#available-libraries
+
+// Your web app's Firebase configuration
+// For Firebase JS SDK v7.20.0 and later, measurementId is optional
+const firebaseConfig = {
+  apiKey: "AIzaSyD-abc_123XYZ",
+  authDomain: "inline-test.firebaseapp.com",
+  databaseURL: "https://inline-test-default-rtdb.firebaseio.com",
+  projectId: "inline-test",
+  storageBucket: "inline-test.firebasestorage.app",
+  messagingSenderId: "1234567",
+  appId: "1:1234567:web:abcdef",
+  measurementId: "G-ABC"
+};
+
+// Initialize Firebase
+const app = initializeApp(firebaseConfig);
+const analytics = getAnalytics(app);`;
+    const c = parseConfig(full);
+    expect(c?.apiKey).toBe("AIzaSyD-abc_123XYZ");
+    expect(c?.projectId).toBe("inline-test");
+    expect(c?.appId).toBe("1:1234567:web:abcdef");
+  });
+  it("trims stray spaces around values", () => {
+    expect(parseConfig('{ apiKey: " AIzaSyX ", projectId: "p", authDomain: "p.firebaseapp.com" }')?.apiKey).toBe("AIzaSyX");
+  });
 });
 
 describe("pairing links", () => {
