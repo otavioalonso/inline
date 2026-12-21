@@ -69,6 +69,54 @@ Open the printed URL: it opens on the paper listing. You can also:
 - on a phone on the same network: `npm run dev -- --host`, then open the
   printed network address
 
+### On your phone, and in sync across devices (Firebase, no server code)
+
+`npm run web` builds a static site (`dist-web/`) that needs no server: arXiv
+PDFs, INSPIRE and Semantic Scholar are called straight from the page. (The
+arXiv API cannot be, so on the site the listing and lookups use INSPIRE,
+which holds all of astro-ph.CO, hep and gr-qc but not the rest of astro-ph,
+and references known only to ADS get an unchecked ADS link.) Host it
+anywhere; Firebase Hosting fits, since sync uses Firebase too, all on the
+free Spark plan: no Cloud Functions.
+
+1. In the [Firebase console](https://console.firebase.google.com), create a
+   project (or use an existing one, such as swipe's: see below).
+2. **Authentication → Sign-in method**: enable *Email/Password*.
+3. **Firestore Database → Create database** (production mode).
+4. **Project settings → Your apps → Web app**: register one and copy its
+   `firebaseConfig`.
+5. Deploy the site and the security rules:
+
+   ```bash
+   npm run web
+   ```
+
+   ```bash
+   cd firebase && npx firebase-tools login && npx firebase-tools use --add
+   ```
+
+   ```bash
+   npx firebase-tools deploy --only hosting,firestore:rules
+   ```
+
+6. Open `https://<project>.web.app` on your phone and computer (and the
+   extension), open the sidebar's **Sync** tab, paste the config, and sign
+   in with the same email and password everywhere. To skip pasting, bake the
+   config into the build: `VITE_FIREBASE_CONFIG='{"apiKey":…}' npm run web`.
+
+Synced, under `users/<uid>/` in Firestore: each paper's folder (Inbox, Saved,
+Dismissed) with its record, the papers you opened, and your arXiv
+categories. Each device fetches new papers itself when you open the listing;
+a move made on one device wins over the other's inbox, and the latest move
+wins between devices.
+
+**Sharing swipe's project** (react-papers): its hosting site serves swipe and
+its rules already let each user reach `users/<uid>/…`, so deploy neither
+over them. Create a second site, `npx firebase-tools hosting:sites:create
+inline-<you>`, add `"site": "inline-<you>"` to the `hosting` block of
+`firebase/firebase.json`, and deploy with `--only hosting`. Inline keeps its
+data in its own `inline-*` collections, apart from swipe's folders.
+
 ### Using it
 
 - **Papers** (the home view, or click *inline*). New submissions in your
@@ -78,9 +126,8 @@ Open the printed URL: it opens on the paper listing. You can also:
   <kbd>k</kbd> to move, <kbd>s</kbd> / <kbd>d</kbd> to save or dismiss,
   <kbd>o</kbd> to open, <kbd>u</kbd> to undo, <kbd>r</kbd> to check arXiv.
   **Read** opens the paper here, citations inline; **☆ Save** in the toolbar
-  saves the paper you are reading. Your papers stay in this browser (sync
-  between devices is not built yet; the store keeps a timestamp per move, so
-  it can merge with another device's when it is).
+  saves the paper you are reading. Your papers stay in this browser, or
+  follow you across devices once you sign in under **Sync** (see above).
 - **Where the citation points.** When the sentence citing a paper matches a
   passage of it clearly (a quoted number, a phrase), the panel opens there,
   highlighted; **Match 1/3 ›** steps through the other likely places and

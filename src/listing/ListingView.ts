@@ -7,6 +7,7 @@ import { div } from "../viewer/PageView";
 import { readingLog } from "../viewer/readingLog";
 import { categories, counts, list, move, onLibraryChange, refresh, setCategories, type Entry, type Folder } from "./library";
 import { setTex } from "./tex";
+import { onSyncState, syncState, type SyncState } from "../sync/sync";
 
 export interface ListingOptions {
   /** Opens a paper in the reader. */
@@ -50,6 +51,9 @@ export class ListingView {
   private offChange: () => void;
   private destroyed = false;
   private opened = new Set(readingLog().map((e) => e.arxivId));
+  private reconcileTimer?: number;
+  private offSync: () => void;
+  private syncChip = document.createElement("button");
 
   constructor(
     private folder: Folder,
@@ -61,7 +65,13 @@ export class ListingView {
     this.toast.hidden = true;
     this.io.observe(this.more);
     this.el.addEventListener("scroll", () => scrollMemory.set(this.folder, this.el.scrollTop), { passive: true });
-    this.offChange = onLibraryChange(() => void this.renderTabs());
+    this.offChange = onLibraryChange(() => {
+      void this.renderTabs();
+      // Moves made elsewhere (another device, through sync): reconcile.
+      clearTimeout(this.reconcileTimer);
+      this.reconcileTimer = window.setTimeout(() => void this.reconcile(), 400);
+    });
+    this.offSync = onSyncState((st) => this.renderSyncChip(st));
     document.addEventListener("keydown", this.onKey);
     void this.load();
   }
@@ -70,6 +80,8 @@ export class ListingView {
     this.destroyed = true;
     this.io.disconnect();
     this.offChange();
+    this.offSync();
+    clearTimeout(this.reconcileTimer);
     document.removeEventListener("keydown", this.onKey);
     clearTimeout(this.toastTimer);
   }
@@ -114,6 +126,29 @@ export class ListingView {
     }
   }
 
+  /** Drops cards of papers that left this folder (moved on another device). */
+  private async reconcile() {
+    const here = new Set((await list(this.folder)).map((e) => e.arxivId));
+    if (this.destroyed) return;
+    for (const wrap of this.cardEls()) {
+      if (!here.has(wrap.dataset.id!)) {
+        wrap.remove();
+        this.entries = this.entries.filter((e) => e.arxivId !== wrap.dataset.id);
+        this.shown--;
+      }
+    }
+  }
+
+  private renderSyncChip(st: SyncState) {
+    const c = this.syncChip;
+    c.type = "button";
+    c.className = `listing-sync ${st.status}`;
+    c.textContent =
+      st.status === "synced" || st.status === "syncing" ? "☁ In sync" : st.status === "error" ? "☁ Sync problem" : st.status === "loading" ? "☁ …" : "☁ Sync devices";
+    c.title = st.status === "error" ? (st.message ?? "") : "Keep papers in step across your devices";
+    c.onclick = () => window.dispatchEvent(new CustomEvent("inline:open-sync"));
+  }
+
   private setStatus(text: string) {
     const cats = document.createElement("button");
     cats.type = "button";
@@ -137,7 +172,8 @@ export class ListingView {
     reload.addEventListener("click", () => void this.checkArxiv(true));
     const msg = document.createElement("span");
     msg.textContent = text;
-    this.status.replaceChildren(...(this.folder === "inbox" ? [cats, reload] : []), msg);
+    this.renderSyncChip(syncState());
+    this.status.replaceChildren(...(this.folder === "inbox" ? [cats, reload] : []), msg, this.syncChip);
   }
 
   private async renderTabs() {

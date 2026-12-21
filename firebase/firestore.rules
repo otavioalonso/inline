@@ -1,0 +1,11 @@
+rules_version = '2';
+// Each signed-in user reads and writes only their own documents.
+// (If you share a project with swipe, its rules already include this match;
+// keep swipe's rules file rather than deploying this one over it.)
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+}

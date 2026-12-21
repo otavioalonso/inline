@@ -67,6 +67,9 @@ function extensionPlugin(): Plugin {
   };
 }
 
+// Modes: the default (dev server, with its /api routes), "extension" (the
+// browser extension) and "web" (a static site, e.g. Firebase Hosting or
+// GitHub Pages: no server, every service called from the page).
 export default defineConfig(({ mode }) =>
   mode === "extension"
     ? {
@@ -74,8 +77,14 @@ export default defineConfig(({ mode }) =>
         plugins: [pdfjsAssetsPlugin(), extensionPlugin()],
         build: { target: "es2022", outDir: "dist-extension", emptyOutDir: true },
       }
-    : {
-        plugins: [apiPlugin(), pdfjsAssetsPlugin()],
-        build: { target: "es2022" },
-      },
+    : mode === "web"
+      ? {
+          base: "./",
+          plugins: [pdfjsAssetsPlugin()],
+          build: { target: "es2022", outDir: "dist-web", emptyOutDir: true },
+        }
+      : {
+          plugins: [apiPlugin(), pdfjsAssetsPlugin()],
+          build: { target: "es2022" },
+        },
 );

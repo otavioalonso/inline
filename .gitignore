@@ -2,3 +2,8 @@ node_modules/
 dist/
 .cache/
 dist-extension/
+dist-web/
+.firebase/
+firebase-debug*.log
+firestore-debug.log
+ui-debug.log

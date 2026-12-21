@@ -1,11 +1,12 @@
 // The sidebar, collapsed by default: the main paper's table of contents (its
-// PDF outline), and the history of papers opened.
+// PDF outline), the history of papers opened, and sync between devices.
 import { backend } from "../backend";
 import type { DocumentView } from "./DocumentView";
 import { div } from "./PageView";
 import { clearReadingLog, onReadingLogChange, readingLog, type ReadEntry } from "./readingLog";
+import * as sync from "../sync/sync";
 
-type Tab = "contents" | "history";
+type Tab = "contents" | "history" | "sync";
 
 interface OutlineItem {
   title: string;
@@ -42,6 +43,7 @@ export class Sidebar {
     for (const [tab, label] of [
       ["contents", "Contents"],
       ["history", "History"],
+      ["sync", "Sync"],
     ] as const) {
       const b = document.createElement("button");
       b.type = "button";
@@ -52,6 +54,15 @@ export class Sidebar {
     }
     this.el.append(head, this.body);
     onReadingLogChange(() => this.tab === "history" && this.isOpen && this.render());
+    let shown = sync.syncState().status;
+    sync.onSyncState((st) => {
+      this.tabs.get("sync")!.dataset.status = st.status;
+      // A new state (signed in, out): show it. The same one: refresh, unless
+      // the reader is typing in the tab.
+      if (this.tab !== "sync" || !this.isOpen) return;
+      if (st.status !== shown || !this.body.contains(document.activeElement)) this.render();
+      shown = st.status;
+    });
 
     // On narrow screens the sidebar is a drawer over the page: a tap
     // outside it, or on one of its entries, closes it.
@@ -65,7 +76,8 @@ export class Sidebar {
 
     const saved = localStorage.getItem(STATE_KEY);
     // Open again as left, except on a phone, where it would cover the page.
-    this.setOpen(!narrow() && (saved === "contents" || saved === "history"), saved === "history" ? "history" : "contents");
+    const tab: Tab = saved === "history" || saved === "sync" ? saved : "contents";
+    this.setOpen(!narrow() && (saved === "contents" || saved === "history" || saved === "sync"), tab);
   }
 
   get isOpen() {
@@ -103,10 +115,105 @@ export class Sidebar {
     if (view === this.view && this.isOpen && this.tab === "contents") this.render();
   }
 
+  /** Opens the sidebar on a tab (say, Sync from the listing). */
+  open(tab: Tab) {
+    this.setOpen(true, tab);
+  }
+
   private render() {
     this.marks = [];
     if (this.tab === "contents") void this.renderContents();
-    else this.renderHistory();
+    else if (this.tab === "history") this.renderHistory();
+    else this.renderSync();
+  }
+
+  /** Sign-in and status of sync between devices, or how to set it up. */
+  private renderSync() {
+    const st = sync.syncState();
+    const box = div("sync");
+    const p = (text: string, cls = "sidebar-note") => {
+      const el = document.createElement("p");
+      el.className = cls;
+      el.textContent = text;
+      return el;
+    };
+    if (st.status === "unconfigured") {
+      box.append(
+        p("Sync keeps your saved and dismissed papers, history and categories the same on all your devices. It needs a Firebase project (free); see the README for the five-minute setup."),
+        p("Paste the project's web config (from the Firebase console):"),
+      );
+      const area = document.createElement("textarea");
+      area.className = "sync-config";
+      area.rows = 7;
+      area.placeholder = '{ "apiKey": "…", "authDomain": "….firebaseapp.com", "projectId": "…", "appId": "…" }';
+      const msg = p("", "sync-msg");
+      const save = button("Use this project", "Store the config in this browser", () => {
+        const config = sync.parseConfig(area.value);
+        if (!config?.apiKey || !config.projectId) return void (msg.textContent = "That does not look like a Firebase web config.");
+        sync.setFirebaseConfig(config);
+      });
+      box.append(area, save, msg);
+      return void this.body.replaceChildren(box);
+    }
+    if (st.status === "loading") return void this.body.replaceChildren(note("Connecting…"));
+    if (st.status === "signed-out") {
+      const form = document.createElement("form");
+      form.className = "sync-form";
+      form.innerHTML = `<input name="email" type="email" autocomplete="username" placeholder="Email" required>
+        <input name="password" type="password" autocomplete="current-password" placeholder="Password" required minlength="6">`;
+      const msg = p("", "sync-msg");
+      const go = (create: boolean) => async () => {
+        if (!form.reportValidity()) return;
+        const data = new FormData(form);
+        msg.textContent = create ? "Creating your account…" : "Signing in…";
+        try {
+          await sync.signIn(String(data.get("email")), String(data.get("password")), create);
+        } catch (err) {
+          msg.textContent = sync.errorText(err);
+        }
+      };
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        void go(false)();
+      });
+      const row = div("sync-buttons");
+      const signIn = button("Sign in", "", go(false));
+      signIn.classList.add("primary");
+      row.append(
+        signIn,
+        button("Create account", "A new account with this email and password", go(true)),
+        button("Forgot password", "Send a reset link to this email", async () => {
+          const email = String(new FormData(form).get("email") ?? "");
+          if (!email) return void (msg.textContent = "Type your email first.");
+          try {
+            await sync.resetPassword(email);
+            msg.textContent = "A reset link is on its way.";
+          } catch (err) {
+            msg.textContent = sync.errorText(err);
+          }
+        }),
+      );
+      form.append(row);
+      box.append(p("Sign in on each device with the same account to keep them in step."), form, msg);
+      return void this.body.replaceChildren(box);
+    }
+    const status = p(
+      st.status === "error"
+        ? `Sync problem: ${st.message}`
+        : st.status === "syncing"
+          ? "Syncing…"
+          : `In sync${st.lastSync ? ` · ${new Date(st.lastSync).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}`,
+      `sync-status ${st.status}`,
+    );
+    const row = div("sync-buttons");
+    row.append(button("Sync now", "Upload and check for changes now", () => sync.syncNow()), button("Sign out", "Stop syncing on this device", () => void sync.signOut()));
+    box.append(p(`Signed in as ${st.email ?? "?"}.`), status, row, p("Saved and dismissed papers, the history and your categories follow you to every device signed in to this account."));
+    const forget = button("Use another Firebase project", "Forget this project's config in this browser", () => {
+      if (confirm("Forget this Firebase project in this browser?")) sync.setFirebaseConfig(null);
+    });
+    forget.classList.add("quiet");
+    box.append(forget);
+    this.body.replaceChildren(box);
   }
 
   private async renderContents() {

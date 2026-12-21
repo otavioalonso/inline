@@ -18,6 +18,8 @@ export interface Backend {
 }
 
 export const isExtension = import.meta.env.MODE === "extension";
+/** A static site: no server, and the arXiv API and ADS out of reach (CORS). */
+export const isWeb = import.meta.env.MODE === "web";
 const base = import.meta.env.BASE_URL;
 
 /** Local fixtures served as if from arXiv (impossible ids, see fixtures/src). */
@@ -42,6 +44,8 @@ function serverBackend(): Backend {
 function directBackend(): Backend {
   const prefix = "inline:lookup:";
   const lookup = createLookup({
+    arxivApi: !isWeb,
+    adsGateway: !isWeb,
     fetch: (url, init) => fetch(url, init),
     async probeRedirect(url) {
       // Pages cannot read a redirect's target without following it. Following
@@ -79,4 +83,4 @@ function directBackend(): Backend {
   };
 }
 
-export const backend: Backend = isExtension ? directBackend() : serverBackend();
+export const backend: Backend = isExtension || isWeb ? directBackend() : serverBackend();

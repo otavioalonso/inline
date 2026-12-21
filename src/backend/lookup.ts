@@ -12,6 +12,17 @@ export interface LookupEnv {
    */
   probeRedirect(url: string): Promise<{ status: number; location: string | null }>;
   cache: { get(key: string): unknown; set(key: string, value: unknown): void };
+  /**
+   * Whether the arXiv API (export.arxiv.org) can be called. A web page on
+   * its own site cannot (arXiv's API sends no CORS headers): listings,
+   * records and title searches then come from INSPIRE and Semantic Scholar.
+   */
+  arxivApi?: boolean;
+  /**
+   * Whether ADS's link gateway answers can be read (not from a web page):
+   * otherwise a journal reference's guessed bibcode is offered unchecked.
+   */
+  adsGateway?: boolean;
 }
 
 export interface LookupResult {
@@ -60,7 +71,8 @@ interface InspireHit {
   control_number?: number;
   first_author?: { full_name?: string; last_name?: string };
   author_count?: number;
-  arxiv_eprints?: { value: string }[];
+  arxiv_eprints?: { value: string; categories?: string[] }[];
+  authors?: { full_name: string }[];
   titles?: { title: string }[];
   abstracts?: { value: string; source?: string }[];
   citation_count?: number;
@@ -115,6 +127,7 @@ export function createLookup(env: LookupEnv) {
   }
 
   function resolveTitle(title: string, year: number | null): Promise<LookupResult> {
+    if (env.arxivApi === false) return resolveTitleInspire(title, year);
     return cached(`title:${normalize(title)}:${year ?? ""}`, async () => {
       // arXiv drops stop words from its index, so a ti:for term matches nothing.
       // Numbers ("100,000+") rarely survive arXiv's title tokenizer either.
@@ -136,6 +149,24 @@ export function createLookup(env: LookupEnv) {
         if (!best || score > best.score) best = { arxivId: id, title: found, score };
       }
       return best && best.score >= 0.9 ? { arxivId: best.arxivId, title: best.title } : { arxivId: null };
+    });
+  }
+
+  /** Title search in INSPIRE, for when the arXiv API is out of reach. */
+  function resolveTitleInspire(title: string, year: number | null): Promise<LookupResult> {
+    return cached(`title-inspire:${normalize(title)}:${year ?? ""}`, async () => {
+      const words = normalize(title).split(" ").filter((w) => w.length > 2 && !STOP_WORDS.has(w)).slice(0, 12);
+      if (!words.length) return { arxivId: null };
+      const hits = await inspireSearch(words.map((w) => `t ${w}`).join(" and "), 5);
+      let best: { hit: InspireHit; score: number } | null = null;
+      for (const hit of hits) {
+        const found = hit.titles?.[0]?.title;
+        if (!found || !hit.arxiv_eprints?.[0]) continue;
+        if (year && Number(hit.preprint_date?.slice(0, 4)) > year + 1) continue;
+        const score = titleMatch(title, found);
+        if (!best || score > best.score) best = { hit, score };
+      }
+      return best && best.score >= 0.9 ? fromInspire(best.hit)! : { arxivId: null };
     });
   }
 
@@ -183,6 +214,8 @@ export function createLookup(env: LookupEnv) {
       const found = fromInspire(hit);
       if (found) return found;
       // INSPIRE holds less of astronomy than ADS does.
+      // Unable to ask ADS (a web page): offer the likeliest bibcode, unchecked.
+      if (env.adsGateway === false) return bibcodes[0] ? { arxivId: null, bibcode: bibcodes[0] } : { arxivId: null };
       for (const bibcode of bibcodes.slice(0, 3)) {
         const { arxivId, exists } = await adsEprint(bibcode);
         // A bibcode that exists without an eprint still gives an ADS page to link to.
@@ -232,7 +265,9 @@ export function createLookup(env: LookupEnv) {
           inspireId: hit.control_number ?? null,
         };
       }
-      // Not in INSPIRE (most of computer science, much of astronomy): arXiv.
+      // Not in INSPIRE (most of computer science, much of astronomy): arXiv,
+      // or Semantic Scholar when arXiv's API is out of reach.
+      if (env.arxivApi === false) return semanticScholarInfo(bare);
       const xml = await arxivQuery(`id_list=${encodeURIComponent(bare)}`);
       const entry = xml.split("<entry>")[1] ?? "";
       const tag = (name: string) => new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`).exec(entry)?.[1]?.replace(/\s+/g, " ").trim() ?? null;
@@ -291,11 +326,70 @@ export function createLookup(env: LookupEnv) {
     throw new LookupError(`unknown lookup: ${kind}`);
   }
 
+  async function semanticScholarInfo(bare: string): Promise<PaperInfo> {
+    const res = await env.fetch(
+      `https://api.semanticscholar.org/graph/v1/paper/arXiv:${encodeURIComponent(bare)}?fields=title,authors,abstract,year,venue,citationCount`,
+    );
+    if (!res.ok) throw new LookupError(`Semantic Scholar answered ${res.status}`);
+    const d = (await res.json()) as { title?: string; authors?: { name: string }[]; abstract?: string; year?: number; venue?: string; citationCount?: number };
+    return {
+      arxivId: bare,
+      title: d.title ?? null,
+      authors: (d.authors ?? []).slice(0, 1).map((a) => a.name),
+      authorCount: d.authors?.length ?? 0,
+      abstract: d.abstract ?? null,
+      year: d.year ?? null,
+      journal: d.venue || null,
+      citations: d.citationCount ?? null,
+      inspireId: null,
+    };
+  }
+
+  const LISTING_FIELDS = "arxiv_eprints,titles,abstracts,authors.full_name,author_count,preprint_date,publication_info,collaborations";
+
+  /** INSPIRE records as listing entries (authors turned "First Last"). */
+  function listedFromInspire(hit: InspireHit): ListedPaper | null {
+    const eprint = hit.arxiv_eprints?.[0];
+    if (!eprint || !hit.titles?.[0]) return null;
+    const pub = hit.publication_info?.find((p) => p.journal_title);
+    const date = hit.preprint_date ?? "";
+    return {
+      arxivId: eprint.value,
+      title: hit.titles[0].title,
+      authors: (hit.authors ?? []).map((a) => a.full_name.replace(/^([^,]+),\s*(.+)$/, "$2 $1")),
+      abstract: (hit.abstracts?.find((a) => a.source === "arXiv") ?? hit.abstracts?.[0])?.value ?? "",
+      published: date,
+      updated: date,
+      primary: eprint.categories?.[0] ?? "",
+      categories: eprint.categories ?? [],
+      comment: null,
+      journal: pub ? `${pub.journal_title} ${pub.journal_volume ?? ""}${pub.artid || pub.page_start ? `, ${pub.artid ?? pub.page_start}` : ""}`.trim() : null,
+    };
+  }
+
+  async function inspireListing(query: string, size: number): Promise<ListedPaper[]> {
+    const url = `https://inspirehep.net/api/literature?sort=mostrecent&size=${size}&fields=${LISTING_FIELDS}&q=${encodeURIComponent(query)}`;
+    return inspireQueue(async () => {
+      const res = await env.fetch(url, { headers: { Accept: "application/json" } });
+      if (!res.ok) throw new LookupError(`INSPIRE answered ${res.status}`);
+      const data = (await res.json()) as { hits: { hits: { metadata: InspireHit }[] } };
+      return data.hits.hits
+        .map((h) => listedFromInspire(h.metadata))
+        .filter((p): p is ListedPaper => p !== null)
+        .sort((a, b) => b.arxivId.localeCompare(a.arxivId));
+    });
+  }
+
   /**
    * The newest submissions in an arXiv category (cross-lists included),
    * newest first. Not cached: listings change daily.
    */
   async function listing(category: string, start = 0, max = 100): Promise<ListedPaper[]> {
+    if (env.arxivApi === false) {
+      // INSPIRE holds astro-ph.CO, hep-* and gr-qc whole: the last week's.
+      const since = new Date(Date.now() - 7 * 86400e3).toISOString().slice(0, 10);
+      return inspireListing(`arxiv_eprints.categories:${category} and de >= ${since}`, Math.min(250, start + max));
+    }
     const xml = await arxivQuery(
       `search_query=cat:${encodeURIComponent(category)}&sortBy=submittedDate&sortOrder=descending&start=${start}&max_results=${max}`,
     );
@@ -305,6 +399,7 @@ export function createLookup(env: LookupEnv) {
   /** Listing records of given papers (for saving one, or syncing). */
   async function papers(ids: string[]): Promise<ListedPaper[]> {
     if (!ids.length) return [];
+    if (env.arxivApi === false) return inspireListing(ids.map((id) => `arxiv:${id}`).join(" or "), ids.length);
     const xml = await arxivQuery(`id_list=${ids.map(encodeURIComponent).join(",")}&max_results=${ids.length}`);
     return parseAtom(xml);
   }

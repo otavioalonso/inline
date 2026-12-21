@@ -9,9 +9,15 @@ export type Folder = "inbox" | "saved" | "dismissed";
 
 export interface Entry extends ListedPaper {
   folder: Folder;
-  /** When the paper was added, and last moved (ms since the epoch). */
+  /**
+   * When the paper was added, and when the reader last moved it (ms since
+   * the epoch). A paper only fetched into the inbox has `changed` 0: any
+   * move made on another device wins over it.
+   */
   added: number;
   changed: number;
+  /** Moved here and not yet uploaded by sync. */
+  dirty?: boolean;
 }
 
 /** What syncing needs of an entry: which folder, as of when. */
@@ -23,6 +29,7 @@ export interface FolderState {
 
 const CATEGORIES_KEY = "inline:categories";
 const LAST_FETCH_KEY = "inline:listing-fetched";
+const CATEGORIES_AT_KEY = "inline:categories-at";
 /** Dismissed papers are forgotten after this long. */
 const DISMISSED_TTL = 60 * 24 * 3600e3;
 
@@ -40,9 +47,17 @@ export function categories(): string[] {
   return saved ? saved.split(/[\s,]+/).filter(Boolean) : ["astro-ph.CO"];
 }
 
-export function setCategories(list: string[]) {
+/** `at`: when they were chosen (another device's time, when synced). */
+export function setCategories(list: string[], at = Date.now()) {
   localStorage.setItem(CATEGORIES_KEY, list.join(" "));
+  localStorage.setItem(CATEGORIES_AT_KEY, String(at));
   localStorage.removeItem(LAST_FETCH_KEY);
+  changed();
+}
+
+/** When the followed categories were last chosen (0: the default). */
+export function categoriesChangedAt(): number {
+  return Number(localStorage.getItem(CATEGORIES_AT_KEY)) || 0;
 }
 
 // --- Reading and moving ----------------------------------------------------------
@@ -72,7 +87,7 @@ export async function move(arxivId: string, folder: Folder): Promise<Folder | nu
   const entry = await request<Entry | undefined>(s.get(arxivId));
   if (!entry) return null;
   const from = entry.folder;
-  await request(s.put({ ...entry, folder, changed: Date.now() }));
+  await request(s.put({ ...entry, folder, changed: Date.now(), dirty: true }));
   changed();
   return from;
 }
@@ -82,7 +97,7 @@ export async function put(paper: ListedPaper, folder: Folder) {
   const s = await store("readwrite");
   const old = await request<Entry | undefined>(s.get(paper.arxivId));
   const now = Date.now();
-  await request(s.put({ ...paper, folder, added: old?.added ?? now, changed: now }));
+  await request(s.put({ ...paper, folder, added: old?.added ?? now, changed: now, dirty: true }));
   changed();
 }
 
@@ -110,12 +125,12 @@ export async function refresh(force = false, minGap = 30 * 60e3): Promise<number
       if (old.updated !== p.updated) s.put({ ...old, ...p });
       continue;
     }
-    s.put({ ...p, folder: "inbox", added: now, changed: now } satisfies Entry);
+    s.put({ ...p, folder: "inbox", added: now, changed: 0 } satisfies Entry);
     added++;
   }
   // Forget long-dismissed papers.
   for (const e of await request<Entry[]>(s.index("folder").getAll("dismissed"))) {
-    if (now - e.changed > DISMISSED_TTL) s.delete(e.arxivId);
+    if (now - Math.max(e.changed, e.added) > DISMISSED_TTL && !e.dirty) s.delete(e.arxivId);
   }
   localStorage.setItem(LAST_FETCH_KEY, String(now));
   changed();
@@ -123,28 +138,50 @@ export async function refresh(force = false, minGap = 30 * 60e3): Promise<number
 }
 
 // --- Sync hooks ----------------------------------------------------------------------
+// A sync backend uploads `pending()` entries and marks them `uploaded`, and
+// hands what other devices uploaded to `merge`. Each paper ends up where its
+// latest move put it.
 
-/** Every paper's folder and when it got there: what a device would upload. */
-export async function changes(since = 0): Promise<FolderState[]> {
+/** Marks every paper the reader moved as to upload (a device's first sync). */
+export async function markMovedDirty() {
+  const s = await store("readwrite");
+  for (const e of await request<Entry[]>(s.getAll())) if (e.changed > 0 && !e.dirty) s.put({ ...e, dirty: true });
+}
+
+/** Entries moved here and not uploaded yet. */
+export async function pending(): Promise<Entry[]> {
   const all = await request<Entry[]>((await store()).getAll());
-  return all.filter((e) => e.changed > since).map(({ arxivId, folder, changed }) => ({ arxivId, folder, changed }));
+  return all.filter((e) => e.dirty);
+}
+
+/** Marks entries as uploaded, unless they moved again meanwhile. */
+export async function uploaded(done: { arxivId: string; changed: number }[]) {
+  const s = await store("readwrite");
+  for (const d of done) {
+    const e = await request<Entry | undefined>(s.get(d.arxivId));
+    if (e?.dirty && e.changed === d.changed) s.put({ ...e, dirty: false });
+  }
 }
 
 /**
- * Takes another device's folder states: each paper ends up where its latest
- * move put it. Papers unknown here are fetched from arXiv by the caller
- * (their ids are returned) and then added with `put`.
+ * Takes entries from another device: new papers are added, known ones move
+ * when the remote move is the later one. Returns how many changed here.
  */
-export async function merge(remote: FolderState[]): Promise<string[]> {
+export async function merge(remote: (ListedPaper & { folder: Folder; changed: number })[]): Promise<number> {
   const s = await store("readwrite");
-  const unknown: string[] = [];
+  let n = 0;
   for (const r of remote) {
     const local = await request<Entry | undefined>(s.get(r.arxivId));
-    if (!local) unknown.push(r.arxivId);
-    else if (r.changed > local.changed) s.put({ ...local, folder: r.folder, changed: r.changed });
+    if (!local) {
+      s.put({ ...r, added: r.changed, dirty: false } satisfies Entry);
+      n++;
+    } else if (r.changed > local.changed) {
+      s.put({ ...local, folder: r.folder, changed: r.changed, dirty: false });
+      n++;
+    }
   }
-  changed();
-  return unknown;
+  if (n) changed();
+  return n;
 }
 
 // --- IndexedDB ---------------------------------------------------------------------------
