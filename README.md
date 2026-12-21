@@ -6,8 +6,11 @@ the spirit of Adobe Brackets' inline editors. Citations inside the inline
 paper open the same way, so panels nest. Figures, equations and sections the
 text refers to open inline too.
 
-The cited paper sits in the page at full width, marked by a purple bar that
+The cited paper sits in the page at full width, marked by a coloured bar that
 runs down from the citation, so you can tell where it begins and ends. Each
+level of nesting has its own colour (purple, teal, amber, raspberry, …), and
+a panel opened inside another makes the panels around it grow to give it
+room, shrinking back when it closes. Each
 paper you open gets its own contour map behind its pages, drawn from its
 arXiv id.
 

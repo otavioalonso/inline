@@ -14,6 +14,13 @@ import { cleanTex, metaLine } from "./paperCard";
 import { div, PageView, type PageHost, type PdfLink } from "./PageView";
 import { hideTooltip, showTooltip } from "./tooltip";
 
+/**
+ * Inks of the panels a view opens, by the view's depth: the main paper's
+ * panels are purple, a panel inside one teal, and so on, so the nesting
+ * shows in the stacked bars. Cycles after the last.
+ */
+export const INKS = ["#4b3f9c", "#1d7369", "#a86a0c", "#a3376a", "#2c5d8f", "#5f6e1a"];
+
 // Character widths from a serif font: close to most papers' (Computer Modern,
 // Times), and far closer than counting characters as equally wide.
 {
@@ -42,6 +49,25 @@ interface OpenPanel {
   opened?: Promise<void>;
   /** How far opening scrolled the view to show the panel. */
   scrolledBy?: number;
+  /**
+   * Room made for panels inside this one, latest last: the height the panel
+   * grew from, and whether the views around grew too.
+   */
+  grows: { from: number; hostGrew: boolean }[];
+  /** How many of the host's grows this panel made, to give back when it closes. */
+  roomTaken: number;
+}
+
+/** The view holding a nested view: the one whose panel it is in. */
+export interface ViewHost {
+  /**
+   * Makes the nested view at least `height` px tall, if it can, by growing
+   * the panel (and in turn the views around it). Resolves to the height the
+   * nested view has then, and whether anything grew.
+   */
+  makeRoom(height: number): Promise<{ height: number; grew: boolean }>;
+  /** Gives back the room of the latest makeRoom that grew something. */
+  releaseRoom(): void;
 }
 
 /** What a panel shows: a cited paper, an arXiv link, or a place in this document. */
@@ -56,6 +82,8 @@ export interface DocumentViewOptions {
   onOpenArxiv?(arxivId: string): void;
   /** Called before the view jumps elsewhere in itself, so the place can be kept in history. */
   onBeforeJump?(): void;
+  /** For a nested view: the view whose panel holds it. */
+  host?: ViewHost;
 }
 
 /** A place in a document that survives zoom: a page, and how far down it. */
@@ -103,6 +131,7 @@ export class DocumentView implements PageHost {
 
   constructor(private opts: DocumentViewOptions) {
     this.el.dataset.depth = String(opts.depth);
+    this.el.style.setProperty("--ink-open", INKS[opts.depth % INKS.length]);
     this.el.append(this.pagesEl);
   }
 
@@ -319,46 +348,63 @@ export class DocumentView implements PageHost {
     // citation, so it goes at once. Above it, scrolling up by its height keeps
     // the citation in place; when there is not that much room above, the
     // close is animated so the citation slides up rather than jumps.
+    // A panel replacing another keeps the room the old one took from the
+    // views around, to give back when it closes in turn.
+    const replaced = this.open?.roomTaken ?? 0;
     if (this.open) {
       const old = this.open.panel.el.getBoundingClientRect();
-      if (old.top >= linkRect.top) await this.close(false);
+      if (old.top >= linkRect.top) await this.close(false, false, false);
       else if (this.el.scrollTop >= old.height) {
-        await this.close(false);
+        await this.close(false, false, false);
         this.el.scrollTop -= old.height;
-      } else await this.close(true, true);
+      } else await this.close(true, true, false);
     }
 
     // When the lookup already finished without an arXiv paper (say, from a
     // hover preview), open small: the panel will hold a short message.
-    const full = this.panelHeight ?? Math.round(Math.min(900, Math.max(240, this.el.clientHeight * 0.62)));
+    // From the window, not this view: a nested view is smaller, and panels
+    // sized from it would shrink at every level.
+    let full = this.panelHeight ?? Math.round(Math.min(900, Math.max(240, window.innerHeight * 0.62)));
     const known = dest !== null && this.settled.has(dest) ? this.settled.get(dest) : undefined;
     const compact = known === null || (known && known.status !== "found");
     // An equation needs a few lines, not a page.
     const kind = target.kind === "internal" ? destKind(target.dest) : null;
     // Figures get more room: they are often taller than a default panel.
-    const tall = Math.round(Math.max(full, this.el.clientHeight * 0.8));
-    const height = compact ? Math.min(full, 160) : kind === "equation" ? Math.min(full, 220) : kind === "figure" || kind === "table" ? tall : full;
+    const tall = Math.round(Math.max(full, window.innerHeight * 0.8));
+    let height = compact ? Math.min(full, 160) : kind === "equation" ? Math.min(full, 220) : kind === "figure" || kind === "table" ? tall : full;
+    // A nested view asks the panel holding it to grow, for room to show this
+    // panel and the citation's line above it. What it cannot get, it does
+    // without: the panel opens smaller rather than not at all.
+    let roomTaken = replaced;
+    if (this.opts.host) {
+      const room = await this.opts.host.makeRoom(height + this.topClearance() + 8);
+      if (this.destroyed) return;
+      if (room.grew) roomTaken++;
+      const fits = Math.max(160, room.height - this.topClearance() - 8);
+      height = Math.min(height, fits);
+      full = Math.min(full, Math.max(fits, 160));
+    }
     const panel = new InlinePanel({
       height: full,
       notchX: notchX(page, link),
       tag: target.kind === "cite" ? "Cited" : target.kind === "url" ? "Linked" : TAGS[kind!],
       onClose: () => void this.close(true),
-      onResize: (h) => (this.panelHeight = h),
+      onResize: (h) => {
+        this.panelHeight = h;
+        // Sized by hand: no longer to be shrunk back when a nested panel closes.
+        for (const g of open.grows) g.from = h;
+      },
     });
-    const open: OpenPanel = { page, link, panel };
+    const open: OpenPanel = { page, link, panel, grows: [], roomTaken };
     this.open = open;
     page.setActiveLink(link);
     page.split(cutY, panel.el);
 
     // Grow the panel; scroll along so it ends up in view while the citation
     // line stays visible.
-    const view = this.el.getBoundingClientRect();
-    const panelTop = panel.el.getBoundingClientRect().top - view.top;
-    const want = Math.max(0, Math.min(panelTop + height + 16 - this.el.clientHeight, panelTop - 72));
-    const start = this.el.scrollTop;
-    const opened = panel.animate(height, (p) => (this.el.scrollTop = start + want * p));
+    const { done: opened, scrolledBy } = this.resizePanel(open, height);
     open.opened = opened;
-    open.scrolledBy = want;
+    open.scrolledBy = scrolledBy;
 
     if (target.kind === "internal") void this.fillInternal(open, target.dest, await textUnder(page, link.rect));
     else void this.fill(open, dest, target.kind === "url" ? target.url : null);
@@ -418,7 +464,7 @@ export class DocumentView implements PageHost {
         },
       },
     ]);
-    const child = new DocumentView({ depth: this.opts.depth + 1, onOpenArxiv: this.opts.onOpenArxiv });
+    const child = this.childView(open);
     open.child = child;
     panel.body.replaceChildren(child.el);
     await child.adopt(this.doc, this.bib);
@@ -533,7 +579,7 @@ export class DocumentView implements PageHost {
       { label: "abs ↗", href: `https://arxiv.org/abs/${arxivId}` },
       ...(bibcode ? [{ label: "ADS ↗", href: adsUrl(bibcode) }] : []),
     ]);
-    const child = new DocumentView({ depth: this.opts.depth + 1, onOpenArxiv: this.opts.onOpenArxiv });
+    const child = this.childView(open);
     open.child = child;
     // In the DOM before loading, so the first layout fits the panel's width.
     panel.body.replaceChildren(child.el);
@@ -561,8 +607,79 @@ export class DocumentView implements PageHost {
     }
   }
 
-  /** `compensate` scrolls up as the panel shrinks, so content below it stays put. */
-  private async close(animate: boolean, compensate = false) {
+  /** A view for the paper shown in `open`'s panel. */
+  private childView(open: OpenPanel) {
+    return new DocumentView({
+      depth: this.opts.depth + 1,
+      onOpenArxiv: this.opts.onOpenArxiv,
+      host: { makeRoom: (h) => this.makeRoom(open, h), releaseRoom: () => void this.releaseRoom(open) },
+    });
+  }
+
+  /**
+   * Space kept above a panel when scrolling to show it, for the citation's
+   * line: below the floating toolbar in the main view, a line in nested ones.
+   */
+  private topClearance() {
+    return this.opts.depth === 0 ? 100 : 36;
+  }
+
+  /**
+   * Animates `open`'s panel to `height`, scrolling along so the panel ends up
+   * in view while the line above it stays visible.
+   */
+  private resizePanel(open: OpenPanel, height: number) {
+    const view = this.el.getBoundingClientRect();
+    const panelTop = open.panel.el.getBoundingClientRect().top - view.top;
+    const want = Math.max(0, Math.min(panelTop + height + 16 - this.el.clientHeight, panelTop - this.topClearance()));
+    const start = this.el.scrollTop;
+    return { done: open.panel.animate(height, (p) => (this.el.scrollTop = start + want * p)), scrolledBy: want };
+  }
+
+  /** See ViewHost.makeRoom: grows `open`'s panel so its view is `viewHeight` tall, as far as it can. */
+  private async makeRoom(open: OpenPanel, viewHeight: number): Promise<{ height: number; grew: boolean }> {
+    await open.opened;
+    const child = open.child;
+    if (this.open !== open || !child) return { height: 0, grew: false };
+    const current = open.panel.el.offsetHeight;
+    const chrome = current - child.el.clientHeight; // header, progress bar, grip
+    let target = viewHeight + chrome;
+    if (target <= current) return { height: child.el.clientHeight, grew: false };
+    // The room this view itself has: the window's at the top (less the
+    // toolbar, through topClearance); otherwise what its own host can make.
+    let own = this.el.clientHeight;
+    let hostGrew = false;
+    if (this.opts.host) {
+      const room = await this.opts.host.makeRoom(target + this.topClearance() + 8);
+      own = room.height;
+      hostGrew = room.grew;
+    }
+    if (this.open !== open) return { height: 0, grew: false };
+    target = Math.min(target, own - this.topClearance() - 8);
+    const grows = target > open.panel.el.offsetHeight;
+    if (grows || hostGrew) open.grows.push({ from: current, hostGrew });
+    if (grows) await this.resizePanel(open, target).done;
+    return { height: child.el.clientHeight, grew: grows || hostGrew };
+  }
+
+  /**
+   * See ViewHost.releaseRoom: shrinks `open`'s panel back to before it grew,
+   * and lets the views around do the same where they grew for it.
+   */
+  private async releaseRoom(open: OpenPanel) {
+    if (this.open !== open) return;
+    const grow = open.grows.pop();
+    if (!grow) return;
+    if (grow.from < open.panel.el.offsetHeight) await open.panel.animate(grow.from, undefined, 180);
+    if (grow.hostGrew) this.opts.host?.releaseRoom();
+  }
+
+  /**
+   * `compensate` scrolls up as the panel shrinks, so content below it stays
+   * put. `release` gives back room the views around grew to make for it;
+   * not when another panel replaces it at once.
+   */
+  private async close(animate: boolean, compensate = false, release = true) {
     const open = this.open;
     if (!open) return;
     this.open = undefined;
@@ -574,6 +691,7 @@ export class DocumentView implements PageHost {
     }
     open.child?.destroy();
     open.page.unsplit();
+    if (release) for (let i = 0; i < open.roomTaken; i++) this.opts.host?.releaseRoom();
   }
 
   // --- Layout -------------------------------------------------------------------
