@@ -12,6 +12,7 @@
 //   GET /api/bibtex?arxiv=<id>        BibTeX (text)
 //   GET /api/listing?cat=&start=&max= newest submissions in an arXiv category
 //   GET /api/papers?ids=a,b           listing records of given papers
+//   GET /api/citing?ids=a,b&since=    recent papers citing them (INSPIRE)
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -91,6 +92,13 @@ export function createApi(root: string) {
         const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean).slice(0, 50);
         for (const id of ids) if (!ARXIV_ID.test(id)) throw new BadRequest(`not an arXiv id: ${id}`);
         return json(res, await lookup.papers(ids));
+      }
+      if (url.pathname === "/api/citing") {
+        const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean).slice(0, 100);
+        for (const id of ids) if (!ARXIV_ID.test(id)) throw new BadRequest(`not an arXiv id: ${id}`);
+        const since = url.searchParams.get("since") ?? "";
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(since)) throw new BadRequest(`not a date: ${since}`);
+        return json(res, await lookup.citing(ids, since));
       }
       if (url.pathname === "/api/listing") {
         const cat = url.searchParams.get("cat") ?? "";

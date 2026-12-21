@@ -404,7 +404,35 @@ export function createLookup(env: LookupEnv) {
     return parseAtom(xml);
   }
 
-  return { resolve, paperInfo, bibtex, listing, papers };
+  /**
+   * Recent papers (since the ISO date) citing any of the given arXiv papers,
+   * from INSPIRE: their arXiv ids. Not cached: new ones appear daily.
+   * (INSPIRE's "refersto:arxiv:…" matches nearly everything; its record
+   * ids are asked for first, and "refersto:recid:…" used.)
+   */
+  async function citing(ids: string[], since: string): Promise<string[]> {
+    const out = new Set<string>();
+    const query = async (q: string, fields: string) => {
+      const url = `https://inspirehep.net/api/literature?size=250&fields=${fields}&q=${encodeURIComponent(q)}`;
+      return inspireQueue(async () => {
+        const res = await env.fetch(url, { headers: { Accept: "application/json" } });
+        if (!res.ok) throw new LookupError(`INSPIRE answered ${res.status}`);
+        return ((await res.json()) as { hits: { total: number; hits: { metadata: InspireHit }[] } }).hits;
+      });
+    };
+    for (let i = 0; i < ids.length; i += 20) {
+      const records = await query(ids.slice(i, i + 20).map((id) => `arxiv:${id}`).join(" or "), "control_number");
+      const recids = records.hits.map((h) => h.metadata.control_number).filter((n): n is number => typeof n === "number");
+      if (!recids.length) continue;
+      const found = await query(`(${recids.map((r) => `refersto:recid:${r}`).join(" or ")}) and de >= ${since}`, "arxiv_eprints");
+      // A query INSPIRE did not understand matches everything: no answer.
+      if (found.total > 1000) continue;
+      for (const h of found.hits) for (const e of h.metadata.arxiv_eprints ?? []) out.add(e.value);
+    }
+    return [...out];
+  }
+
+  return { resolve, paperInfo, bibtex, listing, papers, citing };
 }
 
 export type Lookup = ReturnType<typeof createLookup>;

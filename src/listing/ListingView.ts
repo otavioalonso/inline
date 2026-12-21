@@ -5,27 +5,37 @@
 import { prefetchPdf } from "../viewer/pdfStore";
 import { div } from "../viewer/PageView";
 import { readingLog } from "../viewer/readingLog";
-import { categories, counts, list, move, onLibraryChange, refresh, setCategories, type Entry, type Folder } from "./library";
+import { categories, counts, forYou, list, move, onLibraryChange, refresh, setCategories, type Entry, type Folder } from "./library";
 import { setTex } from "./tex";
 import { onSyncState, syncState, type SyncState } from "../sync/sync";
 import { install, installOffer, onInstallOffer } from "../pwa";
 
+/**
+ * What the listing shows: a folder, or "For you", the inbox ranked by what
+ * the reader saved and read (a view of the inbox, not a folder: a paper
+ * swiped there leaves both).
+ */
+export type View = Folder | "foryou";
+
 export interface ListingOptions {
   /** Opens a paper in the reader. */
   onOpen(arxivId: string): void;
-  /** Shows another folder (the URL follows). */
-  onFolder(folder: Folder): void;
+  /** Shows another box (the URL follows). */
+  onFolder(view: View): void;
 }
 
 const PAGE = 25;
-const FOLDERS: { folder: Folder; label: string; title: string }[] = [
-  { folder: "dismissed", label: "Dismissed", title: "Papers swiped left" },
-  { folder: "inbox", label: "Inbox", title: "New papers" },
-  { folder: "saved", label: "Saved", title: "Papers swiped right" },
+/** The boxes, left to right: dismissing is to the left, saving to the right. */
+const VIEWS: { view: View; label: string; short: string; title: string }[] = [
+  { view: "dismissed", label: "← Dismissed", short: "✕", title: "Papers swiped left" },
+  { view: "inbox", label: "Inbox", short: "Inbox", title: "All new papers" },
+  { view: "foryou", label: "For you", short: "For you", title: "New papers ranked by what you saved and read" },
+  { view: "saved", label: "Saved →", short: "★", title: "Papers swiped right" },
 ];
-/** Where swiping a card sends it, from each folder: [left, right]. */
-const TARGETS: Record<Folder, [Folder, Folder]> = {
+/** Where swiping a card sends it, from each box: [left, right]. */
+const TARGETS: Record<View, [Folder, Folder]> = {
   inbox: ["dismissed", "saved"],
+  foryou: ["dismissed", "saved"],
   saved: ["dismissed", "inbox"],
   dismissed: ["inbox", "saved"],
 };
@@ -33,13 +43,16 @@ const VERB: Record<Folder, string> = { saved: "Save", dismissed: "Dismiss", inbo
 const DONE: Record<Folder, string> = { saved: "Saved", dismissed: "Dismissed", inbox: "Back in the inbox" };
 
 /** Scroll positions per folder, kept while the page lives (Back from a paper). */
-const scrollMemory = new Map<Folder, number>();
+const scrollMemory = new Map<View, number>();
 
 export class ListingView {
   readonly el = div("listing");
   private head = div("listing-head");
-  /** The folder switch: shown in the toolbar (see main.ts), so it never scrolls away. */
-  readonly tabs = div("listing-folders");
+  /** The bar that stays when scrolling: the sidebar button and the boxes. */
+  private bar = div("listing-bar");
+  private tabs = div("listing-folders");
+  /** Why each paper is in "For you". */
+  private reasons = new Map<string, string[]>();
   private toTop = document.createElement("button");
   private status = div("listing-status");
   private cards = div("listing-cards");
@@ -61,10 +74,16 @@ export class ListingView {
   private syncChip = document.createElement("button");
 
   constructor(
-    private folder: Folder,
+    private folder: View,
     private opts: ListingOptions,
   ) {
     this.el.tabIndex = -1;
+    const menu = document.createElement("button");
+    menu.type = "button";
+    menu.className = "sidebar-toggle bar-menu";
+    menu.title = "Contents, history and sync";
+    menu.textContent = "☰";
+    this.bar.append(menu, this.tabs);
     this.head.append(this.status);
     // Back to the top, once a screen or so down.
     this.toTop.type = "button";
@@ -74,7 +93,7 @@ export class ListingView {
     this.toTop.setAttribute("aria-label", "Back to the top");
     this.toTop.hidden = true;
     this.toTop.addEventListener("click", () => this.el.scrollTo({ top: 0, behavior: "smooth" }));
-    this.el.append(this.head, this.cards, this.more, this.toast, this.toTop);
+    this.el.append(this.bar, this.head, this.cards, this.more, this.toast, this.toTop);
     this.toast.hidden = true;
     this.io.observe(this.more);
     this.el.addEventListener(
@@ -82,6 +101,8 @@ export class ListingView {
       () => {
         scrollMemory.set(this.folder, this.el.scrollTop);
         this.toTop.hidden = this.el.scrollTop < this.el.clientHeight * 0.8;
+        // The toolbar scrolls away; the bar of boxes stays.
+        document.body.classList.toggle("toolbar-away", this.el.scrollTop > 60);
       },
       { passive: true },
     );
@@ -99,6 +120,7 @@ export class ListingView {
 
   destroy() {
     this.destroyed = true;
+    document.body.classList.remove("toolbar-away");
     this.io.disconnect();
     this.offChange();
     this.offSync();
@@ -110,14 +132,24 @@ export class ListingView {
 
   private async load() {
     await this.renderTabs();
-    this.entries = await list(this.folder);
+    this.entries = await this.entriesOf(this.folder);
     if (this.destroyed) return;
+    // (For you's count, now with today's citations.)
+    if (this.folder === "foryou") void this.renderTabs();
     this.cards.replaceChildren();
     this.shown = 0;
     this.renderMore();
     this.el.scrollTop = scrollMemory.get(this.folder) ?? 0;
-    if (this.folder === "inbox") void this.checkArxiv(false);
+    if (this.folder === "inbox" || this.folder === "foryou") void this.checkArxiv(false);
     else this.setStatus(this.entries.length ? "" : this.folder === "saved" ? "Swipe a paper right to save it." : "Nothing dismissed.");
+  }
+
+  /** A box's papers, in order: "For you" ranked, keeping why. */
+  private async entriesOf(view: View): Promise<Entry[]> {
+    if (view !== "foryou") return list(view);
+    const ranked = await forYou();
+    this.reasons = new Map(ranked.map((r) => [r.entry.arxivId, r.reasons]));
+    return ranked.map((r) => r.entry);
   }
 
   /** Fetches new papers; shows them at the top of the inbox. */
@@ -126,7 +158,13 @@ export class ListingView {
     try {
       const added = await refresh(force);
       if (this.destroyed) return;
-      if (added && !this.shown) {
+      if (added && this.folder === "foryou") {
+        // New papers change the ranking: show it afresh.
+        this.entries = await this.entriesOf("foryou");
+        this.cards.replaceChildren();
+        this.shown = 0;
+        this.renderMore();
+      } else if (added && !this.shown) {
         // Nothing shown yet: page through the new ones like any folder.
         this.entries = await list("inbox");
         this.renderMore();
@@ -138,10 +176,15 @@ export class ListingView {
         for (const e of fresh.reverse()) this.cards.prepend(this.card(e));
         this.shown += fresh.length;
       }
+      const forYouEmpty = (await list("saved")).length || (await import("../viewer/readingLog")).readingLog().length
+        ? "Nothing new close to your papers today: the Inbox has everything."
+        : "Save or read a few papers: For you then ranks new ones by what you like.";
       this.setStatus(
         this.entries.length
-          ? `${added ? `${added} new · ` : ""}swipe right to save, left to dismiss`
-          : "The inbox is empty: new papers appear here each day.",
+          ? `${added ? `${added} new · ` : ""}${this.folder === "foryou" ? "ranked by what you saved and read · " : ""}swipe right to save, left to dismiss`
+          : this.folder === "foryou"
+            ? forYouEmpty
+            : "The inbox is empty: new papers appear here each day.",
       );
     } catch (err) {
       this.setStatus(`Could not reach arXiv: ${err instanceof Error ? err.message : err}`);
@@ -150,7 +193,8 @@ export class ListingView {
 
   /** Drops cards of papers that left this folder (moved on another device). */
   private async reconcile() {
-    const here = new Set((await list(this.folder)).map((e) => e.arxivId));
+    // ("For you" is the inbox: papers that left the inbox leave it.)
+    const here = new Set((await list(this.folder === "foryou" ? "inbox" : this.folder)).map((e) => e.arxivId));
     if (this.destroyed) return;
     for (const wrap of this.cardEls()) {
       if (!here.has(wrap.dataset.id!)) {
@@ -208,25 +252,28 @@ export class ListingView {
     msg.textContent = text;
     this.renderSyncChip(syncState());
     this.renderInstallChip();
-    this.status.replaceChildren(...(this.folder === "inbox" ? [cats, reload] : []), msg, this.syncChip, this.installChip);
+    const fresh = this.folder === "inbox" || this.folder === "foryou";
+    this.status.replaceChildren(...(fresh ? [cats, reload] : []), msg, this.syncChip, this.installChip);
   }
 
   private async renderTabs() {
-    const n = await counts();
+    // "For you" counts from what is known here (no network on each move).
+    const [n, ranked] = await Promise.all([counts(), forYou(false)]);
     if (this.destroyed) return;
+    const count: Record<View, number> = { ...n, foryou: ranked.length };
     this.tabs.replaceChildren(
-      ...FOLDERS.map(({ folder, label, title }) => {
+      ...VIEWS.map(({ view, label, short, title }) => {
         const b = document.createElement("button");
         b.type = "button";
-        b.className = `listing-folder${folder === this.folder ? " active" : ""}`;
+        b.className = `listing-folder${view === this.folder ? " active" : ""}`;
         b.title = title;
-        b.dataset.folder = folder;
+        b.dataset.folder = view;
         // Long labels, with the swipe direction; on phones, short ones (CSS picks).
         b.innerHTML = `<span class="label long"></span><span class="label short"></span> <span class="count"></span>`;
-        b.querySelector(".long")!.textContent = folder === "dismissed" ? `← ${label}` : folder === "saved" ? `${label} →` : label;
-        b.querySelector(".short")!.textContent = folder === "dismissed" ? "✕" : folder === "saved" ? "★" : label;
-        b.querySelector(".count")!.textContent = String(n[folder]);
-        b.addEventListener("click", () => folder !== this.folder && this.opts.onFolder(folder));
+        b.querySelector(".long")!.textContent = label;
+        b.querySelector(".short")!.textContent = short;
+        b.querySelector(".count")!.textContent = String(count[view]);
+        b.addEventListener("click", () => view !== this.folder && this.opts.onFolder(view));
         return b;
       }),
     );
@@ -273,6 +320,7 @@ export class ListingView {
     const title = document.createElement("h2");
     title.className = "card-title";
     setTex(title, e.title);
+    const why = this.folder === "foryou" ? (this.reasons.get(e.arxivId) ?? []) : [];
     const authors = div("card-authors");
     const shownAuthors = e.authors.slice(0, 8).join(", ");
     authors.textContent = e.authors.length > 8 ? `${shownAuthors} + ${e.authors.length - 8} more` : shownAuthors;
@@ -283,6 +331,16 @@ export class ListingView {
       prefetchPdf(e.arxivId);
     });
     const parts: HTMLElement[] = [meta, title, authors, abstract];
+    if (why.length) {
+      const line = div("card-why");
+      for (const reason of why) {
+        const chip = document.createElement("span");
+        chip.textContent = reason.replace(/\$/g, "");
+        chip.title = reason.replace(/\$/g, "");
+        line.append(chip);
+      }
+      parts.splice(1, 0, line);
+    }
     if (e.comment || e.journal) {
       const note = div("card-note");
       note.textContent = [e.journal, e.comment].filter(Boolean).join(" · ");

@@ -165,6 +165,13 @@ under `syncs/`, apart from swipe's.
   **Read** opens the paper here, citations inline; **☆ Save** in the toolbar
   saves the paper you are reading. Your papers stay in this browser, or
   follow you across devices once you sign in under **Sync** (see above).
+- **For you.** The inbox ranked by what you saved and read: abstracts like
+  your saved papers', authors you saved more than once, papers citing ones
+  you saved (asked of INSPIRE once a day), less of what you dismissed. Each
+  card says why ("Like: …", "Author: …", "Cites your saved papers"). It is a
+  view of the inbox: a paper swiped there leaves both. The four boxes,
+  ✕ Dismissed · Inbox · For you · ★ Saved, stay in a bar at the top while the
+  rest of the toolbar scrolls away; ☰ joins them there.
 - **Where the citation points.** When the sentence citing a paper matches a
   passage of it clearly (a quoted number, a phrase), the panel offers
   **Match ↓**: it goes there, highlighted, and steps on through the other

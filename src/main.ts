@@ -11,8 +11,8 @@ import { Sidebar } from "./viewer/Sidebar";
 import { initSync, pairFromLink } from "./sync/sync";
 import { setupPwa } from "./pwa";
 import { keepOffline } from "./viewer/pdfStore";
-import { ListingView } from "./listing/ListingView";
-import { get as libraryGet, list as libraryList, move as libraryMove, onLibraryChange, put as libraryPut, type Folder } from "./listing/library";
+import { ListingView, type View } from "./listing/ListingView";
+import { get as libraryGet, list as libraryList, move as libraryMove, onLibraryChange, put as libraryPut } from "./listing/library";
 
 const viewer = document.querySelector<HTMLElement>(".viewer")!;
 const form = document.querySelector<HTMLFormElement>(".open-form")!;
@@ -50,8 +50,8 @@ function onViewScroll() {
 
 let listing: ListingView | undefined;
 
-/** The home view: arXiv papers to triage, in a folder. */
-function showListing(folder: Folder) {
+/** The home view: arXiv papers to triage, in a box. */
+function showListing(folder: View) {
   view?.destroy();
   view = undefined;
   listing?.destroy();
@@ -68,8 +68,7 @@ function showListing(folder: Folder) {
   viewer.replaceChildren(listing.el);
   listing.el.focus({ preventScroll: true });
   sidebar.setView(undefined);
-  // The folder switch sits in the toolbar, always in reach.
-  docName.replaceChildren(listing.tabs);
+  docName.replaceChildren("Papers");
   document.title = "Papers · inline";
   void drawBackdrop("inline:papers", null);
 }
@@ -199,7 +198,7 @@ function openFromLocation(position?: Position) {
   else if (url) openInput(url, false, position);
   else if (params.has("demo")) void show({ url: `${import.meta.env.BASE_URL}samples/demo.pdf` }, "demo.pdf", undefined, position);
   // Home: the papers to triage.
-  else showListing(folder === "saved" || folder === "dismissed" ? folder : "inbox");
+  else showListing(folder === "saved" || folder === "dismissed" || folder === "foryou" ? folder : "inbox");
 }
 
 async function openFile(file: File) {
@@ -265,7 +264,10 @@ if (location.hash.startsWith("#pair=")) {
   history.replaceState(history.state, "", location.pathname + location.search);
   if (joined) sidebar.open("sync");
 } else void initSync();
-document.querySelector(".sidebar-toggle")!.addEventListener("click", () => sidebar.toggle());
+// ☰ in the toolbar, and in the Papers page's bar once the toolbar scrolls away.
+document.addEventListener("click", (e) => {
+  if ((e.target as HTMLElement).closest(".sidebar-toggle")) sidebar.toggle();
+});
 
 // --- Extension access -----------------------------------------------------------
 // Firefox may leave an extension's site access to the user. Without it the

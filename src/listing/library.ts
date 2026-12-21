@@ -4,6 +4,8 @@
 // a sync backend can later merge two devices' libraries entry by entry,
 // the latest move winning (see `changes` and `merge`).
 import { backend, type ListedPaper } from "../backend";
+import { readingLog } from "../viewer/readingLog";
+import { rankForYou, type Ranked } from "./foryou";
 
 export type Folder = "inbox" | "saved" | "dismissed";
 
@@ -108,7 +110,15 @@ export async function put(paper: ListedPaper, folder: Folder) {
  * ones not seen before in the inbox. Returns how many were new. At most
  * once every `minGap` ms unless forced.
  */
-export async function refresh(force = false, minGap = 30 * 60e3): Promise<number> {
+let refreshing: Promise<number> | undefined;
+
+export function refresh(force = false, minGap = 30 * 60e3): Promise<number> {
+  // One fetch at a time: views opened meanwhile share it.
+  refreshing ??= fetchNew(force, minGap).finally(() => (refreshing = undefined));
+  return refreshing;
+}
+
+async function fetchNew(force: boolean, minGap: number): Promise<number> {
   const last = Number(localStorage.getItem(LAST_FETCH_KEY)) || 0;
   if (!force && Date.now() - last < minGap) return 0;
   const papers = new Map<string, ListedPaper>();
@@ -135,6 +145,50 @@ export async function refresh(force = false, minGap = 30 * 60e3): Promise<number
   localStorage.setItem(LAST_FETCH_KEY, String(now));
   changed();
   return added;
+}
+
+// --- For you ---------------------------------------------------------------------------
+
+/**
+ * The inbox ranked by closeness to the saved and read papers (see
+ * foryou.ts). `withCitations` also asks INSPIRE, once a day, which new
+ * papers cite saved ones.
+ */
+export async function forYou(withCitations = true): Promise<Ranked[]> {
+  const [inbox, saved, dismissed] = await Promise.all([list("inbox"), list("saved"), list("dismissed")]);
+  const read = readingLog()
+    .slice(0, 100)
+    .filter((r) => r.title)
+    .map((r) => ({ title: r.title!, authors: r.authors ? [r.authors] : [] }));
+  const citing = withCitations ? await citingSaved(saved.slice(0, 60).map((e) => e.arxivId)) : cachedCiting();
+  return rankForYou(inbox, saved, read, dismissed.slice(0, 150), citing);
+}
+
+const CITING_KEY = "inline:citing";
+
+function cachedCiting(): Set<string> {
+  try {
+    return new Set((JSON.parse(localStorage.getItem(CITING_KEY) ?? "{}") as { ids?: string[] }).ids ?? []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** New papers citing saved ones: asked once a day (or when the saved set changes). */
+async function citingSaved(savedIds: string[]): Promise<Set<string>> {
+  if (!savedIds.length) return new Set();
+  const day = new Date().toISOString().slice(0, 10);
+  const key = `${day}:${[...savedIds].sort().join(",")}`;
+  try {
+    const cached = JSON.parse(localStorage.getItem(CITING_KEY) ?? "{}") as { key?: string; ids?: string[] };
+    if (cached.key === key) return new Set(cached.ids);
+    const since = new Date(Date.now() - 10 * 86400e3).toISOString().slice(0, 10);
+    const ids = await backend.citing(savedIds, since);
+    localStorage.setItem(CITING_KEY, JSON.stringify({ key, ids }));
+    return new Set(ids);
+  } catch {
+    return cachedCiting();
+  }
 }
 
 // --- Sync hooks ----------------------------------------------------------------------

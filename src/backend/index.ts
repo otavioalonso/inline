@@ -14,6 +14,8 @@ export interface Backend {
   listing(category: string, start?: number, max?: number): Promise<ListedPaper[]>;
   /** Listing records of given papers. */
   papers(ids: string[]): Promise<ListedPaper[]>;
+  /** Recent papers (since an ISO date) citing any of these: arXiv ids. */
+  citing(ids: string[], since: string): Promise<string[]>;
   pdfUrl(arxivId: string): string;
 }
 
@@ -37,6 +39,7 @@ function serverBackend(): Backend {
     bibtex: async (arxivId) => (await get("bibtex", { arxiv: arxivId })).text(),
     listing: async (cat, start = 0, max = 100) => (await get("listing", { cat, start: String(start), max: String(max) })).json(),
     papers: async (ids) => (ids.length ? (await get("papers", { ids: ids.join(",") })).json() : []),
+    citing: async (ids, since) => (ids.length ? (await get("citing", { ids: ids.join(","), since })).json() : []),
     pdfUrl: (arxivId) => `${base}api/arxiv/${arxivId}.pdf`,
   };
 }
@@ -78,6 +81,7 @@ function directBackend(): Backend {
     paperInfo: (arxivId) => lookup.paperInfo(arxivId),
     listing: (cat, start, max) => lookup.listing(cat, start, max),
     papers: (ids) => lookup.papers(ids),
+    citing: (ids, since) => lookup.citing(ids, since),
     bibtex: (arxivId) => lookup.bibtex(arxivId),
     pdfUrl: (arxivId) => (isFixture(arxivId) ? `${base}fixtures/${arxivId}.pdf` : `https://arxiv.org/pdf/${arxivId}`),
   };
