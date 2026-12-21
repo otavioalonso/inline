@@ -5,6 +5,9 @@ import { backend, isExtension } from "./backend";
 import type { PdfSource } from "./pdf";
 import { DocumentView, type Position } from "./viewer/DocumentView";
 import { topoBackground } from "./viewer/topo";
+import { fetchPdf, formatBytes } from "./viewer/pdfStore";
+import { logPaper } from "./viewer/readingLog";
+import { Sidebar } from "./viewer/Sidebar";
 
 const viewer = document.querySelector<HTMLElement>(".viewer")!;
 const form = document.querySelector<HTMLFormElement>(".open-form")!;
@@ -44,15 +47,18 @@ async function show(source: PdfSource, name: string, arxivId?: string, position?
   view?.destroy();
   clearFind();
   shownKey = location.search;
+  const label = arxivId ? `arXiv:${arxivId}` : name;
   view = new DocumentView({
     depth: 0,
     maxPageWidth: 1000,
     onScaleChange: (s) => (zoomLevel.textContent = `${Math.round(s * 100)}%`),
     onOpenArxiv: (id) => openInput(id),
     onBeforeJump: beforeJump,
+    onPaperOpened: (id) => logPaper(id, label),
   });
   view.el.addEventListener("scroll", onViewScroll, { passive: true });
   viewer.replaceChildren(view.el);
+  sidebar.setView(view);
   docName.replaceChildren(name);
   if (arxivId) {
     // The original pages; "?inline=0" keeps the extension from redirecting.
@@ -61,7 +67,26 @@ async function show(source: PdfSource, name: string, arxivId?: string, position?
   document.title = `${name} · inline`;
   try {
     const shown = view;
+    if (arxivId) {
+      // Through the store: instant when it was opened (or hovered) before.
+      const status = document.createElement("p");
+      status.className = "load-status";
+      status.textContent = `Opening ${label}…`;
+      viewer.append(status);
+      try {
+        source = {
+          data: await fetchPdf(arxivId, (loaded, total) => {
+            status.textContent = `Downloading ${label}: ${formatBytes(loaded)}${total ? ` of ${formatBytes(total)}` : ""}…`;
+          }),
+        };
+      } finally {
+        status.remove();
+      }
+      if (view !== shown) return;
+      logPaper(arxivId);
+    }
     await view.load(source);
+    sidebar.documentLoaded(shown);
     if (position && view === shown) view.restore(position);
     // The paper's own contour map behind the pages, drawn once the first pages are up.
     setTimeout(() => void drawBackdrop(arxivId ?? name, shown), 300);
@@ -128,6 +153,12 @@ document.querySelector(".nav")!.addEventListener("click", (e) => {
   if (nav === "back") history.back();
   else if (nav === "forward") history.forward();
 });
+
+// --- Sidebar: contents and history ------------------------------------------------
+
+const sidebar = new Sidebar({ onOpenArxiv: (id) => openInput(id), onBeforeJump: beforeJump });
+document.body.append(sidebar.el);
+document.querySelector(".sidebar-toggle")!.addEventListener("click", () => sidebar.toggle());
 
 // --- Extension access -----------------------------------------------------------
 // Firefox may leave an extension's site access to the user. Without it the

@@ -517,3 +517,178 @@ input::placeholder {
     transform: rotate(360deg);
   }
 }
+
+/* Figure and equation previews ------------------------------------------------ */
+
+.cite-tooltip.preview {
+  max-width: none;
+  padding: 8px 8px 10px;
+}
+.cite-tooltip.preview canvas {
+  display: block;
+  border-radius: 6px;
+  box-shadow: 0 0 0 1px var(--glass-line);
+}
+.cite-tooltip-label {
+  margin: 0 4px 7px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+/* Loading the main paper ------------------------------------------------------- */
+
+.viewer {
+  position: relative;
+}
+.load-status {
+  position: absolute;
+  top: 110px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin: 0;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-line);
+  box-shadow: 0 10px 30px -12px var(--shadow);
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Sidebar: contents and history ---------------------------------------------- */
+
+.sidebar-toggle {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  font-size: 15px;
+  margin-left: -10px;
+}
+.sidebar-open .sidebar-toggle {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent);
+}
+.sidebar {
+  position: fixed;
+  z-index: 40;
+  top: 78px;
+  left: 14px;
+  bottom: 14px;
+  width: 300px;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--glass-line);
+  border-radius: 18px;
+  background: var(--glass);
+  backdrop-filter: blur(18px) saturate(1.3);
+  box-shadow: 0 14px 40px -14px var(--shadow);
+  overflow: hidden;
+}
+.sidebar[hidden] {
+  display: none;
+}
+.sidebar-open .viewer {
+  margin-left: 328px;
+}
+.sidebar-tabs {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  padding: 10px 10px 8px;
+  border-bottom: 1px solid var(--glass-line);
+}
+.sidebar-tabs button {
+  flex: 1;
+  background: transparent;
+  color: var(--muted);
+}
+.sidebar-tabs button.active {
+  background: var(--chip-hover);
+  color: var(--text);
+}
+.sidebar-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 8px 6px 14px;
+  scrollbar-width: thin;
+}
+.sidebar-note {
+  margin: 12px 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.toc {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.toc .toc {
+  padding-left: 14px;
+}
+.toc a {
+  display: block;
+  padding: 4px 10px;
+  border-radius: 8px;
+  color: var(--text);
+  text-decoration: none;
+  font-family: var(--serif);
+  font-size: 14px;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.toc.depth-0 > li > a {
+  font-weight: 600;
+}
+.toc.depth-2 a,
+.toc.depth-3 a {
+  font-size: 13px;
+  color: #5d554a;
+}
+.toc a:hover {
+  background: var(--chip);
+}
+.toc a.current {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+.sidebar-tools {
+  display: flex;
+  gap: 6px;
+  padding: 4px 6px 10px;
+}
+.sidebar-tools button {
+  font-size: 12px;
+  padding: 4px 11px;
+}
+.history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.history li {
+  padding: 7px 10px;
+  border-radius: 10px;
+}
+.history li:hover {
+  background: var(--chip);
+}
+.history-title {
+  display: block;
+  color: var(--text);
+  text-decoration: none;
+  font-family: var(--serif);
+  font-size: 14px;
+  line-height: 1.3;
+}
+.history-meta {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 11.5px;
+}

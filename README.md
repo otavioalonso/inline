@@ -14,6 +14,14 @@ room, shrinking back when it closes. Each
 paper you open gets its own contour map behind its pages, drawn from its
 arXiv id.
 
+Hovering a citation previews the reference and the paper it resolves to, and
+starts downloading that paper, so it opens at once when clicked; papers are
+kept in the browser (up to 400 MB) and open instantly the next time.
+Hovering "Fig. 3", "Table 1" or "Eq. (2)" shows a snapshot of it. The ☰
+button opens a sidebar with the paper's contents (its PDF bookmarks, the
+current section marked) and the history of papers you opened, with their
+BibTeX in one click.
+
 ![A citation opened inline](docs/screenshot.png)
 
 ## Running it

@@ -12,7 +12,9 @@ import { computeCut } from "./cut";
 import { InlinePanel } from "./InlinePanel";
 import { cleanTex, metaLine } from "./paperCard";
 import { div, PageView, type PageHost, type PdfLink } from "./PageView";
-import { hideTooltip, showTooltip } from "./tooltip";
+import { hideTooltip, showPreview, showTooltip } from "./tooltip";
+import { fetchPdf, formatBytes, prefetchPdf } from "./pdfStore";
+import { plausible, previewRegion, renderPage, renderRegion, type PreviewKind } from "./preview";
 
 /**
  * Inks of open panels: one purple, from light (outermost) to dark
@@ -95,6 +97,8 @@ export interface DocumentViewOptions {
   onScaleChange?(scale: number): void;
   /** Opens an arXiv paper as the main document ("Open ↗" in panels). */
   onOpenArxiv?(arxivId: string): void;
+  /** A paper was opened in a panel, at any depth (for the reading history). */
+  onPaperOpened?(arxivId: string): void;
   /** Called before the view jumps elsewhere in itself, so the place can be kept in history. */
   onBeforeJump?(): void;
   /** For a nested view: the view whose panel holds it. */
@@ -317,8 +321,9 @@ export class DocumentView implements PageHost {
     void this.openInline(page, link, el, { kind: "cite", dest: link.dest });
   }
 
-  onLinkHover(_page: PageView, link: PdfLink, el: HTMLElement, entering: boolean) {
+  onLinkHover(page: PageView, link: PdfLink, el: HTMLElement, entering: boolean) {
     clearTimeout(this.hoverTimer);
+    if (entering && link.kind === "internal" && this.open?.link !== link) return this.hoverInternal(page, link, el);
     // No preview for the citation whose panel is already open.
     if (!entering || link.kind !== "cite" || !this.bib || this.open?.link === link) return hideTooltip();
     const bib = this.bib;
@@ -333,10 +338,50 @@ export class DocumentView implements PageHost {
       showTooltip(el, text, describe(res));
       // Then title, authors, year and citations of the paper it resolved to.
       if (res?.status === "found") {
+        // Likely to be opened next: fetch it now, so the panel opens at once.
+        prefetchPdf(res.arxivId);
         const info = await paperInfo(res.arxivId);
         if (info && el.matches(":hover") && this.open?.link !== link) showTooltip(el, text, describe(res, info));
       }
     }, 300);
+  }
+
+  /** Snapshots of figures, tables and equations, by destination. */
+  private previews = new Map<string, Promise<HTMLCanvasElement | null>>();
+
+  /** Hovering "Fig. 3" or "Eq. (2)": a snapshot of it, after a short pause. */
+  private hoverInternal(page: PageView, link: PdfLink & { kind: "internal" }, el: HTMLElement) {
+    const kind = destKind(link.dest);
+    if (kind !== "figure" && kind !== "table" && kind !== "equation") return hideTooltip();
+    const key = typeof link.dest === "string" ? link.dest : JSON.stringify(link.dest);
+    this.hoverTimer = window.setTimeout(async () => {
+      let snap = this.previews.get(key);
+      if (!snap) {
+        snap = this.snapshot(page, link, kind).catch((err) => {
+          console.warn("preview:", err);
+          return null;
+        });
+        this.previews.set(key, snap);
+      }
+      const canvas = await snap;
+      if (!canvas || !el.matches(":hover") || this.open?.link === link) return;
+      const where = await this.locate(link.dest);
+      showPreview(el, `${TAGS[kind]}${where ? ` · p. ${where.pageIndex + 1}` : ""} · click to open inline`, canvas);
+    }, 250);
+  }
+
+  private async snapshot(page: PageView, link: PdfLink & { kind: "internal" }, kind: PreviewKind): Promise<HTMLCanvasElement | null> {
+    const where = await this.locate(link.dest);
+    if (!where || !this.bib) return null;
+    const target = this.pages[where.pageIndex];
+    if (!target) return null;
+    const number = (await textUnder(page, link.rect)).trim();
+    const layout = await this.bib.layout(where.pageIndex);
+    const region = previewRegion(layout, where.y, kind, number);
+    // A rotated page, or a region that came out odd: the whole page instead.
+    if (target.page.rotate % 180 !== 0 || !plausible(region, layout.view)) return renderPage(target.page);
+    // Equations are wide and short: let them reach about the page's own size.
+    return renderRegion(target.page, region, kind === "equation" ? Math.min(760, window.innerWidth - 40) : 560);
   }
 
   /** The (cached) lookup of the paper a citation destination refers to. */
@@ -603,7 +648,7 @@ export class DocumentView implements PageHost {
     try {
       // Fetched here rather than by pdf.js so that server errors are readable
       // and progress can be shown.
-      const data = await download(backend.pdfUrl(arxivId), (loaded, total) => {
+      const data = await fetchPdf(arxivId, (loaded, total) => {
         if (!alive()) return;
         panel.setProgress(total ? loaded / total : null);
         panel.setStatus(`Downloading ${formatBytes(loaded)}${total ? ` of ${formatBytes(total)}` : ""}…`, "busy");
@@ -614,6 +659,7 @@ export class DocumentView implements PageHost {
       await child.load({ data });
       if (!alive()) return;
       panel.setStatus(`arXiv:${arxivId}`, "ok");
+      this.opts.onPaperOpened?.(arxivId);
     } catch (err) {
       if (!alive()) return;
       panel.setProgress(null);
@@ -628,6 +674,7 @@ export class DocumentView implements PageHost {
     return new DocumentView({
       depth: this.opts.depth + 1,
       onOpenArxiv: this.opts.onOpenArxiv,
+      onPaperOpened: this.opts.onPaperOpened,
       host: { makeRoom: (h) => this.makeRoom(open, h), releaseRoom: () => void this.releaseRoom(open) },
     });
   }
@@ -752,45 +799,25 @@ export class DocumentView implements PageHost {
     }
   }
 
-  private async goTo(dest: string | unknown[]) {
-    if (!this.doc) return;
+  /** Scrolls to a destination (a name or an explicit one, as outlines give). */
+  async goTo(dest: string | unknown[]) {
+    const top = await this.destOffset(dest);
+    // Clear of the floating toolbar in the main view.
+    if (top !== null) this.el.scrollTo({ top: top - (this.opts.depth === 0 ? 96 : 24), behavior: "smooth" });
+  }
+
+  /** Where a destination is, in the view's scroll coordinates; null if nowhere. */
+  async destOffset(dest: string | unknown[]): Promise<number | null> {
+    if (!this.doc) return null;
     const explicit = typeof dest === "string" ? await this.doc.getDestination(dest) : dest;
-    if (!explicit) return;
+    if (!explicit) return null;
     const [ref, kind, , y] = explicit as [unknown, { name: string }, number | null, number | null];
-    const index = typeof ref === "number" ? ref : await this.doc.getPageIndex(ref as never);
+    const index = typeof ref === "number" ? ref : await this.doc.getPageIndex(ref as never).catch(() => -1);
     const page = this.pages[index];
-    if (!page) return;
+    if (!page) return null;
     const offset = kind?.name === "XYZ" && y != null ? page.offsetOf(y) : 0;
-    this.el.scrollTo({ top: page.el.offsetTop + offset - 24, behavior: "smooth" });
+    return page.el.offsetTop + offset;
   }
-}
-
-async function download(url: string, onProgress: (loaded: number, total: number) => void): Promise<Uint8Array> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
-  const total = Number(res.headers.get("content-length")) || 0;
-  if (!res.body) return new Uint8Array(await res.arrayBuffer());
-  const chunks: Uint8Array[] = [];
-  let loaded = 0;
-  const reader = res.body.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    loaded += value.length;
-    onProgress(loaded, total);
-  }
-  const data = new Uint8Array(loaded);
-  let offset = 0;
-  for (const chunk of chunks) {
-    data.set(chunk, offset);
-    offset += chunk.length;
-  }
-  return data;
-}
-
-function formatBytes(n: number) {
-  return n < 1e6 ? `${Math.round(n / 1e3)} kB` : `${(n / 1e6).toFixed(1)} MB`;
 }
 
 const infos = new Map<string, Promise<PaperInfo | null>>();
