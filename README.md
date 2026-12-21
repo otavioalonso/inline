@@ -8,7 +8,7 @@ text refers to open inline too.
 
 The cited paper sits in the page at full width, marked by a coloured bar that
 runs down from the citation, so you can tell where it begins and ends. Each
-level of nesting has a deeper shade of purple, and
+open panel is a shade of purple, light outside to darkest inside, and
 a panel opened inside another makes the panels around it grow to give it
 room, shrinking back when it closes. Each
 paper you open gets its own contour map behind its pages, drawn from its

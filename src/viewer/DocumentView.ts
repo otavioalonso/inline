@@ -15,11 +15,26 @@ import { div, PageView, type PageHost, type PdfLink } from "./PageView";
 import { hideTooltip, showTooltip } from "./tooltip";
 
 /**
- * Inks of the panels a view opens, by the view's depth: one purple, deeper
- * with each level of nesting, so the innermost panel is the strongest.
- * Stays at the deepest shade past the last.
+ * Inks of open panels: one purple, from light (outermost) to dark
+ * (innermost), so the panel being read is always the darkest. A single
+ * panel is dark; with more, the shades spread evenly between the two.
  */
-export const INKS = ["#8f86c8", "#7468b8", "#5a4fa6", "#45399a", "#33287f", "#241b66"];
+const INK_LIGHT = "#a49cd6";
+const INK_DARK = "#2b2175";
+
+/** Recolours the open panels after one opens or closes. */
+function recolorPanels() {
+  // The views holding open panels are those in the page, depth 0 upward.
+  const views = [...document.querySelectorAll<HTMLElement>(".doc-scroll")].filter((v) =>
+    v.querySelector(":scope > .doc-pages > .pdf-page > .inline-panel"),
+  );
+  const n = views.length;
+  for (const v of views) {
+    const d = Number(v.dataset.depth);
+    const dark = n < 2 ? 100 : Math.round((d / (n - 1)) * 100);
+    v.style.setProperty("--ink-open", `color-mix(in oklab, ${INK_DARK} ${dark}%, ${INK_LIGHT})`);
+  }
+}
 
 // Character widths from a serif font: close to most papers' (Computer Modern,
 // Times), and far closer than counting characters as equally wide.
@@ -131,7 +146,7 @@ export class DocumentView implements PageHost {
 
   constructor(private opts: DocumentViewOptions) {
     this.el.dataset.depth = String(opts.depth);
-    this.el.style.setProperty("--ink-open", INKS[Math.min(opts.depth, INKS.length - 1)]);
+    this.el.style.setProperty("--ink-open", INK_DARK);
     this.el.append(this.pagesEl);
   }
 
@@ -399,6 +414,7 @@ export class DocumentView implements PageHost {
     this.open = open;
     page.setActiveLink(link);
     page.split(cutY, panel.el);
+    recolorPanels();
 
     // Grow the panel; scroll along so it ends up in view while the citation
     // line stays visible.
@@ -691,6 +707,7 @@ export class DocumentView implements PageHost {
     }
     open.child?.destroy();
     open.page.unsplit();
+    recolorPanels();
     if (release) for (let i = 0; i < open.roomTaken; i++) this.opts.host?.releaseRoom();
   }
 
