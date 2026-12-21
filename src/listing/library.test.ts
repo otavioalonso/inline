@@ -52,6 +52,19 @@ describe("library merging (sync)", () => {
     expect(await lib.pending()).toEqual([]);
   });
 
+  it("merges tags and folder each by their own latest change", async () => {
+    await lib.merge([{ ...paper("2612.07777"), folder: "saved", changed: 1000 }]);
+    await lib.setTags("2612.07777", ["H0 tension", " review ", "H0 tension"]);
+    expect((await lib.get("2612.07777"))?.tags).toEqual(["H0 tension", "review"]);
+    // Another device moved it later but tagged earlier: folder from there, tags from here.
+    await lib.merge([{ ...paper("2612.07777"), folder: "dismissed", changed: Date.now() + 1000, tags: ["old"], tagsChanged: 5 }]);
+    const e = await lib.get("2612.07777");
+    expect(e?.folder).toBe("dismissed");
+    expect(e?.tags).toEqual(["H0 tension", "review"]);
+    expect(e?.dirty).toBe(true); // its tags still to upload
+    expect((await lib.allTags()).map((t) => t.tag)).toEqual(["H0 tension", "review"]);
+  });
+
   it("a fetch does not undo a remote dismissal", async () => {
     await lib.refresh(true);
     expect((await lib.get("2612.00001"))?.folder).toBe("dismissed");

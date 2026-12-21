@@ -5,7 +5,8 @@
 import { prefetchPdf } from "../viewer/pdfStore";
 import { div } from "../viewer/PageView";
 import { readingLog } from "../viewer/readingLog";
-import { categories, counts, forYou, list, move, onLibraryChange, refresh, setCategories, type Entry, type Folder } from "./library";
+import { allTags, categories, counts, forYou, list, move, onLibraryChange, refresh, setCategories, setTags, type Entry, type Folder } from "./library";
+import { backend } from "../backend";
 import { setTex } from "./tex";
 import { onSyncState, syncState, type SyncState } from "../sync/sync";
 import { install, installOffer, onInstallOffer } from "../pwa";
@@ -54,6 +55,9 @@ export class ListingView {
   private tabs = div("listing-folders");
   /** Why each paper is in "For you". */
   private reasons = new Map<string, string[]>();
+  /** Saved: the tag shown (from the address, ?tag=…), or all. */
+  private tagFilter: string | null = new URLSearchParams(location.search).get("tag");
+  private tagBar = div("listing-tags");
   private toTop = document.createElement("button");
   private status = div("listing-status");
   private cards = div("listing-cards");
@@ -85,7 +89,7 @@ export class ListingView {
     menu.title = "Contents, history and sync";
     menu.textContent = "☰";
     this.bar.append(menu, this.tabs);
-    this.head.append(this.status);
+    this.head.append(this.status, this.tagBar);
     // Back to the top, once a screen or so down.
     this.toTop.type = "button";
     this.toTop.className = "to-top";
@@ -109,6 +113,7 @@ export class ListingView {
     );
     this.offChange = onLibraryChange(() => {
       void this.renderTabs();
+      if (this.folder === "saved") void this.renderTagBar();
       // Moves made elsewhere (another device, through sync): reconcile.
       clearTimeout(this.reconcileTimer);
       this.reconcileTimer = window.setTimeout(() => void this.reconcile(), 400);
@@ -142,11 +147,13 @@ export class ListingView {
     this.renderMore();
     this.el.scrollTop = scrollMemory.get(this.folder) ?? 0;
     if (this.folder === "inbox" || this.folder === "foryou") void this.checkArxiv(false);
-    else this.setStatus(this.entries.length ? "" : this.folder === "saved" ? "Swipe a paper right to save it." : "Nothing dismissed.");
+    else this.setStatus(this.entries.length ? "" : this.folder === "saved" ? (this.tagFilter ? "No saved paper has this tag." : "Swipe a paper right to save it.") : "Nothing dismissed.");
+    if (this.folder === "saved") void this.renderTagBar();
   }
 
-  /** A box's papers, in order: "For you" ranked, keeping why. */
+  /** A box's papers, in order: "For you" ranked, keeping why; Saved by tag, if one is picked. */
   private async entriesOf(view: View): Promise<Entry[]> {
+    if (view === "saved" && this.tagFilter) return (await list("saved")).filter((e) => e.tags?.includes(this.tagFilter!));
     if (view !== "foryou") return list(view);
     const ranked = await forYou();
     this.reasons = new Map(ranked.map((r) => [r.entry.arxivId, r.reasons]));
@@ -190,6 +197,147 @@ export class ListingView {
     } catch (err) {
       this.setStatus(`Could not reach arXiv: ${err instanceof Error ? err.message : err}`);
     }
+  }
+
+  // --- Tags (Saved) ---------------------------------------------------------------------
+
+  /** Saved: a chip per tag to filter by, and the BibTeX of the papers shown. */
+  private async renderTagBar() {
+    const tags = await allTags();
+    if (this.destroyed) return;
+    if (!tags.length) return void this.tagBar.replaceChildren();
+    const chip = (label: string, tag: string | null, count?: number) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = `tag-filter${this.tagFilter === tag ? " active" : ""}`;
+      b.textContent = count !== undefined ? `${label} ${count}` : label;
+      b.addEventListener("click", () => void this.filterByTag(tag));
+      return b;
+    };
+    const row = div("tag-row");
+    row.append(chip("All", null), ...tags.map(({ tag, count }) => chip(tag, tag, count)));
+    const exportRow = div("tag-export");
+    const bib = document.createElement("button");
+    bib.type = "button";
+    bib.className = "tag-bibtex";
+    bib.textContent = `BibTeX${this.tagFilter ? ` of “${this.tagFilter}”` : ""} (${this.entries.length})`;
+    bib.title = "The BibTeX of the papers shown, to download or copy";
+    bib.addEventListener("click", () => void this.exportBibtex(bib, exportRow));
+    exportRow.append(bib);
+    this.tagBar.replaceChildren(row, exportRow);
+  }
+
+  private async filterByTag(tag: string | null) {
+    this.tagFilter = tag;
+    const params = new URLSearchParams(location.search);
+    if (tag) params.set("tag", tag);
+    else params.delete("tag");
+    history.replaceState(history.state, "", `?${params}`);
+    this.entries = await this.entriesOf(this.folder);
+    this.cards.replaceChildren();
+    this.shown = 0;
+    this.renderMore();
+    void this.renderTagBar();
+  }
+
+  /** Fetches the shown papers' BibTeX (INSPIRE's, else built from arXiv), then offers it. */
+  private async exportBibtex(button: HTMLButtonElement, row: HTMLElement) {
+    const papers = [...this.entries];
+    button.disabled = true;
+    const parts: string[] = [];
+    for (const [i, e] of papers.entries()) {
+      button.textContent = `Fetching BibTeX ${i + 1} of ${papers.length}…`;
+      parts.push(await backend.bibtex(e.arxivId).catch(() => `% arXiv:${e.arxivId}: no BibTeX found`));
+      if (this.destroyed) return;
+    }
+    const text = `${parts.join("\n\n")}\n`;
+    button.textContent = `BibTeX ready (${papers.length})`;
+    const name = `${(this.tagFilter ?? "saved").replace(/[^\w-]+/g, "-").toLowerCase()}.bib`;
+    const download = document.createElement("a");
+    download.className = "tag-bibtex";
+    download.textContent = `Download ${name}`;
+    download.download = name;
+    download.href = URL.createObjectURL(new Blob([text], { type: "application/x-bibtex" }));
+    const copy = document.createElement("button");
+    copy.type = "button";
+    copy.className = "tag-bibtex";
+    copy.textContent = "Copy";
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        copy.textContent = "Copied ✓";
+      } catch {
+        copy.textContent = "Copy failed: use Download";
+      }
+    });
+    row.replaceChildren(button, download, copy);
+  }
+
+  /** A card's tags: chips to remove (in Saved), and "+ tag" with the tags in use offered. */
+  private tagsRow(e: Entry): HTMLElement | null {
+    const editable = this.folder === "saved";
+    if (!editable && !e.tags?.length) return null;
+    const row = div("card-tags");
+    const render = (tags: string[]) => {
+      row.replaceChildren(
+        ...tags.map((t) => {
+          const chip = document.createElement("span");
+          chip.className = "card-tag";
+          chip.textContent = t;
+          if (editable) {
+            const x = document.createElement("button");
+            x.type = "button";
+            x.textContent = "×";
+            x.title = `Remove “${t}”`;
+            x.addEventListener("click", (ev) => {
+              ev.stopPropagation();
+              e.tags = tags.filter((y) => y !== t);
+              void setTags(e.arxivId, e.tags);
+              render(e.tags);
+            });
+            chip.append(x);
+          }
+          return chip;
+        }),
+      );
+      if (!editable) return;
+      const add = document.createElement("button");
+      add.type = "button";
+      add.className = "card-tag-add";
+      add.textContent = "+ tag";
+      add.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const input = document.createElement("input");
+        input.className = "card-tag-input";
+        input.placeholder = "tag, Enter";
+        const listId = `tags-${e.arxivId.replace(/\W/g, "")}`;
+        input.setAttribute("list", listId);
+        const options = document.createElement("datalist");
+        options.id = listId;
+        // The input comes at once (typing goes there, not to the shortcuts); suggestions after.
+        void allTags().then((tags) => {
+          for (const { tag } of tags) {
+            const o = document.createElement("option");
+            o.value = tag;
+            options.append(o);
+          }
+        });
+        input.addEventListener("keydown", (k) => {
+          k.stopPropagation();
+          if (k.key === "Enter" && input.value.trim()) {
+            e.tags = [...(e.tags ?? []), input.value.trim()];
+            void setTags(e.arxivId, e.tags);
+            render(e.tags);
+          } else if (k.key === "Escape") render(e.tags ?? []);
+        });
+        input.addEventListener("blur", () => setTimeout(() => input.isConnected && render(e.tags ?? []), 150));
+        add.replaceWith(input, options);
+        input.focus();
+      });
+      row.append(add);
+    };
+    render(e.tags ?? []);
+    return row;
   }
 
   /** Drops cards of papers that left this folder (moved on another device). */
@@ -348,6 +496,8 @@ export class ListingView {
       parts.push(note);
     }
 
+    const tagsRow = this.tagsRow(e);
+    if (tagsRow) parts.push(tagsRow);
     // The reader's notes and highlights on this paper.
     const marked = notesFor(e.arxivId);
     if (marked.length) {
@@ -417,7 +567,7 @@ export class ListingView {
     let dragging = false;
     let dx = 0;
     card.addEventListener("pointerdown", (ev) => {
-      if ((ev.target as HTMLElement).closest("button, a") || ev.button !== 0) return;
+      if ((ev.target as HTMLElement).closest("button, a, input") || ev.button !== 0) return;
       start = { x: ev.clientX, y: ev.clientY, id: ev.pointerId };
       dragging = false;
       dx = 0;

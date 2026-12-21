@@ -172,6 +172,10 @@ under `syncs/`, apart from swipe's.
   view of the inbox: a paper swiped there leaves both. The four boxes,
   ✕ Dismissed · Inbox · For you · ★ Saved, stay in a bar at the top while the
   rest of the toolbar scrolls away; ☰ joins them there.
+- **Tags.** In Saved, "+ tag" on a card ("H0 tension", "review"; the tags
+  in use are offered). The chips above the cards filter by tag (the address
+  keeps it), and **BibTeX** fetches the shown papers' entries to download as
+  a .bib or copy. Tags sync.
 - **References and Cited by** (sidebar). *Refs* lists the paper's whole
   bibliography as read from the PDF, each entry looked up as it scrolls into
   view (on arXiv, published but only on ADS, or not found), with **Show ↓**

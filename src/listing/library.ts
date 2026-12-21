@@ -20,6 +20,9 @@ export interface Entry extends ListedPaper {
   changed: number;
   /** Moved here and not yet uploaded by sync. */
   dirty?: boolean;
+  /** The reader's tags ("H0 tension", "review"), and when they last changed. */
+  tags?: string[];
+  tagsChanged?: number;
 }
 
 /** What syncing needs of an entry: which folder, as of when. */
@@ -92,6 +95,23 @@ export async function move(arxivId: string, folder: Folder): Promise<Folder | nu
   await request(s.put({ ...entry, folder, changed: Date.now(), dirty: true }));
   changed();
   return from;
+}
+
+/** Sets a paper's tags (trimmed, without repeats). */
+export async function setTags(arxivId: string, tags: string[]) {
+  const s = await store("readwrite");
+  const entry = await request<Entry | undefined>(s.get(arxivId));
+  if (!entry) return;
+  const clean = [...new Set(tags.map((t) => t.trim().replace(/\s+/g, " ")).filter(Boolean))];
+  await request(s.put({ ...entry, tags: clean, tagsChanged: Date.now(), dirty: true }));
+  changed();
+}
+
+/** Every tag in use, with how many papers carry it, most used first. */
+export async function allTags(): Promise<{ tag: string; count: number }[]> {
+  const counts = new Map<string, number>();
+  for (const e of await request<Entry[]>((await store()).getAll())) for (const t of e.tags ?? []) counts.set(t, (counts.get(t) ?? 0) + 1);
+  return [...counts].map(([tag, count]) => ({ tag, count })).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
 }
 
 /** Adds a paper (say, from the reader: "Save") to `folder`, or moves it there. */
@@ -208,12 +228,12 @@ export async function pending(): Promise<Entry[]> {
   return all.filter((e) => e.dirty);
 }
 
-/** Marks entries as uploaded, unless they moved again meanwhile. */
-export async function uploaded(done: { arxivId: string; changed: number }[]) {
+/** Marks entries as uploaded, unless they changed again meanwhile. */
+export async function uploaded(done: { arxivId: string; changed: number; tagsChanged?: number }[]) {
   const s = await store("readwrite");
   for (const d of done) {
     const e = await request<Entry | undefined>(s.get(d.arxivId));
-    if (e?.dirty && e.changed === d.changed) s.put({ ...e, dirty: false });
+    if (e?.dirty && e.changed === d.changed && e.tagsChanged === d.tagsChanged) s.put({ ...e, dirty: false });
   }
 }
 
@@ -221,7 +241,7 @@ export async function uploaded(done: { arxivId: string; changed: number }[]) {
  * Takes entries from another device: new papers are added, known ones move
  * when the remote move is the later one. Returns how many changed here.
  */
-export async function merge(remote: (ListedPaper & { folder: Folder; changed: number })[]): Promise<number> {
+export async function merge(remote: (ListedPaper & { folder: Folder; changed: number; tags?: string[]; tagsChanged?: number })[]): Promise<number> {
   const s = await store("readwrite");
   let n = 0;
   for (const r of remote) {
@@ -229,8 +249,16 @@ export async function merge(remote: (ListedPaper & { folder: Folder; changed: nu
     if (!local) {
       s.put({ ...r, added: r.changed, dirty: false } satisfies Entry);
       n++;
-    } else if (r.changed > local.changed) {
-      s.put({ ...local, folder: r.folder, changed: r.changed, dirty: false });
+      continue;
+    }
+    // Folder and tags each go by their own latest change.
+    let next = local;
+    if (r.changed > local.changed) next = { ...next, folder: r.folder, changed: r.changed };
+    if ((r.tagsChanged ?? 0) > (local.tagsChanged ?? 0)) next = { ...next, tags: r.tags ?? [], tagsChanged: r.tagsChanged };
+    if (next !== local) {
+      // Still dirty if this device has a newer change of the other kind.
+      const stillMine = local.dirty && (local.changed > r.changed || (local.tagsChanged ?? 0) > (r.tagsChanged ?? 0));
+      s.put({ ...next, dirty: stillMine });
       n++;
     }
   }

@@ -283,20 +283,18 @@ async function attach(key: string, s: Sdk) {
 
   const fail = (err: unknown) => setState({ status: "error", message: errorText(err) });
   const libCol = fs.collection(db, "syncs", key, "library");
-  stops.push(
-    fs.onSnapshot(
-      fs.query(libCol, fs.where("changed", ">", since(uid, "library"))),
-      async (snap) => {
-        const remote = snap.docs.map((d) => d.data() as Entry);
-        if (remote.length) {
-          await library.merge(remote);
-          setSince(uid, "library", Math.max(...remote.map((r) => r.changed)));
-        }
-        synced();
-      },
-      fail,
-    ),
-  );
+  const onLibrary = (watermark: string, field: "changed" | "updated") => async (snap: { docs: { data(): unknown }[] }) => {
+    const remote = snap.docs.map((d) => d.data() as Entry & { updated?: number });
+    if (remote.length) {
+      await library.merge(remote);
+      setSince(uid, watermark, Math.max(...remote.map((r) => r[field] ?? 0)));
+    }
+    synced();
+  };
+  // Folder moves (all versions write "changed"), and any change, tags too
+  // ("updated", written since tags; older documents lack it).
+  stops.push(fs.onSnapshot(fs.query(libCol, fs.where("changed", ">", since(uid, "library"))), onLibrary("library", "changed"), fail));
+  stops.push(fs.onSnapshot(fs.query(libCol, fs.where("updated", ">", since(uid, "library-updated"))), onLibrary("library-updated", "updated"), fail));
   const logCol = fs.collection(db, "syncs", key, "history");
   stops.push(
     fs.onSnapshot(
@@ -375,7 +373,8 @@ async function push() {
       for (const e of entries.slice(i, i + 400)) {
         const { dirty: _dirty, ...data } = e;
         // Huge collaborations: the first authors say enough.
-        batch.set(fs.doc(db, "syncs", key, "library", docId(e.arxivId)), { ...data, authors: data.authors.slice(0, 50) });
+        const updated = Math.max(data.changed, data.tagsChanged ?? 0);
+        batch.set(fs.doc(db, "syncs", key, "library", docId(e.arxivId)), JSON.parse(JSON.stringify({ ...data, authors: data.authors.slice(0, 50), updated })));
       }
       await batch.commit();
       await library.uploaded(entries.slice(i, i + 400));
