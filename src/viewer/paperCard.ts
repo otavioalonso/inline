@@ -1,7 +1,6 @@
-// What a resolved paper is, before its PDF arrives: title, authors, year,
-// journal, citations and abstract.
+// How a resolved paper is described in hover previews: title, first author,
+// year, journal and citations.
 import type { PaperInfo } from "../backend";
-import { div } from "./PageView";
 
 const SYMBOLS: Record<string, string> = {
   alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", varepsilon: "ε", zeta: "ζ", eta: "η", theta: "θ",
@@ -50,22 +49,4 @@ export function metaLine(info: PaperInfo): string {
   const parts = [authorLine(info), info.year ? String(info.year) : "", info.journal ?? ""];
   if (info.citations !== null) parts.push(`${info.citations.toLocaleString("en")} citation${info.citations === 1 ? "" : "s"}`);
   return parts.filter(Boolean).join(" · ");
-}
-
-export function paperCard(info: PaperInfo): HTMLElement {
-  const card = div("paper-card");
-  const title = div("paper-title");
-  title.textContent = cleanTex(info.title ?? `arXiv:${info.arxivId}`);
-  const meta = div("paper-meta");
-  meta.textContent = metaLine(info);
-  if (info.citations !== null) meta.title = "Citations counted by INSPIRE-HEP";
-  card.append(title, meta);
-  if (info.abstract) {
-    const abstract = div("paper-abstract");
-    abstract.textContent = cleanTex(info.abstract);
-    abstract.title = "Click to show all";
-    abstract.addEventListener("click", () => abstract.classList.toggle("expanded"));
-    card.append(abstract);
-  }
-  return card;
 }

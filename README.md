@@ -21,7 +21,15 @@ npm run extension
 ```
 
 In Chrome (or Edge, Brave), open `chrome://extensions`, turn on Developer
-mode, choose "Load unpacked" and pick the `dist-extension` folder. From then
+mode, choose "Load unpacked" and pick the `dist-extension` folder.
+
+In Firefox (128 or later), open `about:debugging#/runtime/this-firefox`,
+choose "Load Temporary Add-on…" and pick `dist-extension/manifest.json`. A
+temporary add-on lasts until Firefox restarts; keeping it installed needs it
+signed by Mozilla (`web-ext sign`, with an addons.mozilla.org account).
+Firefox may leave site access to you: if Inline shows "Allow access", click
+it, or grant it in the add-on's Permissions tab. The same build serves both
+browsers. From then
 on, any arxiv.org PDF link (`arxiv.org/pdf/…`) opens in Inline; the toolbar
 button opens it empty. No server is needed: the extension's pages call arXiv,
 INSPIRE-HEP and NASA ADS themselves, and keep lookups in local storage. The
@@ -45,13 +53,11 @@ Open the printed URL. The demo paper loads by default. You can also:
 
 ### Using it
 
-- **Citations.** Click one to open the cited paper under the line. The panel
-  shows its title, authors, year, journal, INSPIRE citation count and abstract
-  at once; the PDF loads below. Panel actions: **Open ↗** makes it the main
-  document (Back returns to the citing paper, at the same place), **BibTeX**
-  copies its BibTeX (INSPIRE's when INSPIRE has the paper), **abs ↗** and
-  **ADS ↗** link out. **‹ 2 of 5 ›** steps through the other places in the
-  paper citing the same reference.
+- **Citations.** Click one to open the cited paper under the line. Panel
+  actions: **Open ↗** makes it the main document (Back returns to the citing
+  paper, at the same place), **BibTeX** copies its BibTeX (INSPIRE's when
+  INSPIRE has the paper), **abs ↗** and **ADS ↗** link out. **‹ 2 of 5 ›**
+  steps through the other places in the paper citing the same reference.
 - **Hover** a citation to see its reference and the paper it resolves to,
   with year and citations ("→ Median statistics and the Hubble constant ·
   arXiv:1105.5206 ⏎ Gang Chen et al. · 2011 · 160 citations"). Astronomy
@@ -217,7 +223,7 @@ since a web page may not call services without CORS headers:
 | `GET /api/resolve/title?q=` | arXiv API title search, rate-limited to one call per 3 s |
 | `GET /api/resolve/doi?doi=` | DOI lookup: INSPIRE-HEP, then Semantic Scholar |
 | `GET /api/resolve/journal?j=&v=&p=&y=&b=&s=` | journal reference: INSPIRE-HEP, then the ADS link gateway for candidate bibcodes |
-| `GET /api/paper?arxiv=` | title, authors, abstract, year, journal and citation count (INSPIRE-HEP, then the arXiv API) |
+| `GET /api/paper?arxiv=` | title, first author, year, journal and citation count, for hover previews (INSPIRE-HEP, then the arXiv API) |
 | `GET /api/bibtex?arxiv=` | BibTeX (INSPIRE-HEP, else built from arXiv's record) |
 
 The dev server caches lookups in `.cache/resolve.json`. `npm run build`
@@ -258,8 +264,8 @@ entries taken from real papers, and the reference reader on the fixtures.
   paper) are not detected.
 - Citation counts are INSPIRE's, which counts citations from the literature it
   indexes (thorough for cosmology, partial for astronomy at large).
-- The extension is built and tested for Chromium browsers; Firefox would need
-  its own manifest.
+- The extension is tested in Chromium. Firefox support (the same build) is
+  checked with `web-ext lint` (no errors) but has not been run in Firefox.
 - ADS bibcodes need the right first-author initial; references starting with
   a collaboration member rather than the collaboration can miss.
 - Titles with hyphenated words ("Pre-training") can miss in arXiv search;

@@ -1,7 +1,7 @@
 import "pdfjs-dist/web/pdf_viewer.css";
 import "./styles.css";
 import { findArxivId } from "./citations/resolve";
-import { backend } from "./backend";
+import { backend, isExtension } from "./backend";
 import type { PdfSource } from "./pdf";
 import { DocumentView, type Position } from "./viewer/DocumentView";
 
@@ -120,6 +120,36 @@ document.querySelector(".nav")!.addEventListener("click", (e) => {
   if (nav === "back") history.back();
   else if (nav === "forward") history.forward();
 });
+
+// --- Extension access -----------------------------------------------------------
+// Firefox may leave an extension's site access to the user. Without it the
+// viewer cannot fetch papers, and arxiv.org links are not redirected, so ask.
+
+interface ExtensionApi {
+  runtime: { getManifest(): { host_permissions?: string[] } };
+  permissions: {
+    contains(p: { origins: string[] }): Promise<boolean>;
+    request(p: { origins: string[] }): Promise<boolean>;
+  };
+}
+
+async function checkAccess() {
+  const api = globalThis as unknown as { browser?: ExtensionApi; chrome?: ExtensionApi };
+  const ext = api.browser ?? api.chrome;
+  const origins = ext?.runtime.getManifest().host_permissions ?? [];
+  if (!ext || !origins.length || (await ext.permissions.contains({ origins }))) return;
+  const banner = document.querySelector<HTMLElement>(".access-banner")!;
+  banner.hidden = false;
+  banner.querySelector("button")!.addEventListener("click", async () => {
+    // Must run straight from the click: browsers only ask in response to one.
+    if (await ext.permissions.request({ origins })) {
+      banner.hidden = true;
+      openFromLocation((history.state as { position?: Position } | null)?.position);
+    }
+  });
+}
+
+if (isExtension) void checkAccess();
 
 // --- Find ---------------------------------------------------------------------
 

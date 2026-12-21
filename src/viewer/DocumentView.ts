@@ -10,7 +10,7 @@ import { backend, type PaperInfo } from "../backend";
 import { openPdf, type PdfSource } from "../pdf";
 import { computeCut } from "./cut";
 import { InlinePanel } from "./InlinePanel";
-import { cleanTex, metaLine, paperCard } from "./paperCard";
+import { cleanTex, metaLine } from "./paperCard";
 import { div, PageView, type PageHost, type PdfLink } from "./PageView";
 import { hideTooltip, showTooltip } from "./tooltip";
 
@@ -196,13 +196,6 @@ export class DocumentView implements PageHost {
     page.setMarks(onPage.map((m) => m.rect), onPage.indexOf(match));
     const y = page.el.offsetTop + page.offsetOf(Math.max(match.rect[1], match.rect[3]));
     this.el.scrollTo({ top: y - this.el.clientHeight / 3, behavior: "smooth" });
-  }
-
-  /** Shows `el` above the pages, scrolling with them (the cited paper's abstract). */
-  setHeader(el: HTMLElement) {
-    this.el.querySelector(":scope > .doc-header")?.remove();
-    el.classList.add("doc-header");
-    this.el.insertBefore(el, this.pagesEl);
   }
 
   private async showDocument(doc: PDFDocumentProxy, bib: Bibliography) {
@@ -544,12 +537,6 @@ export class DocumentView implements PageHost {
     // In the DOM before loading, so the first layout fits the panel's width.
     panel.body.replaceChildren(child.el);
     panel.setStatus(`Loading arXiv:${arxivId}…`, "busy");
-    // The abstract first: it arrives long before the PDF, and is often all
-    // the reader wanted.
-    void backend
-      .paperInfo(arxivId)
-      .then((info) => alive() && child.setHeader(paperCard(info)))
-      .catch(() => undefined);
     try {
       // Fetched here rather than by pdf.js so that server errors are readable
       // and progress can be shown.
