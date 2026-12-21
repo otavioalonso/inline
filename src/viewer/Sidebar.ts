@@ -10,7 +10,7 @@ import { notesFor, onNotesChange } from "../notes/notes";
 import { renderSVG } from "uqr";
 import { canScan, scanQr } from "../sync/scan";
 
-type Tab = "contents" | "refs" | "citedby" | "history" | "sync";
+type Tab = "contents" | "citedby" | "history" | "sync";
 
 interface OutlineItem {
   title: string;
@@ -46,7 +46,6 @@ export class Sidebar {
     const head = div("sidebar-tabs");
     for (const [tab, label] of [
       ["contents", "Contents"],
-      ["refs", "Refs"],
       ["citedby", "Cited by"],
       ["history", "History"],
       ["sync", "Sync"],
@@ -81,9 +80,10 @@ export class Sidebar {
       if (narrow() && (e.target as HTMLElement).closest("a")) setTimeout(() => this.setOpen(false, this.tab), 150);
     });
 
-    const saved = localStorage.getItem(STATE_KEY);
+    // (A sidebar left on the old References tab opens on Contents.)
+    const saved = localStorage.getItem(STATE_KEY) === "refs" ? "contents" : localStorage.getItem(STATE_KEY);
     // Open again as left, except on a phone, where it would cover the page.
-    const tabs: Tab[] = ["contents", "refs", "citedby", "history", "sync"];
+    const tabs: Tab[] = ["contents", "citedby", "history", "sync"];
     const tab: Tab = tabs.includes(saved as Tab) ? (saved as Tab) : "contents";
     this.setOpen(!narrow() && tabs.includes(saved as Tab), tab);
   }
@@ -131,92 +131,10 @@ export class Sidebar {
 
   private render() {
     this.marks = [];
-    this.refsObserver?.disconnect();
     if (this.tab === "contents") void this.renderContents();
-    else if (this.tab === "refs") void this.renderReferences();
     else if (this.tab === "citedby") void this.renderCitedBy();
     else if (this.tab === "history") this.renderHistory();
     else this.renderSync();
-  }
-
-  // --- References: the paper's bibliography --------------------------------------------
-
-  private refsObserver?: IntersectionObserver;
-
-  private async renderReferences() {
-    const view = this.view;
-    if (!view?.doc) return void this.body.replaceChildren(note(view ? "Loading…" : "Open a paper to see its references here."));
-    this.body.replaceChildren(note("Reading the reference list…"));
-    const refs = await view.references();
-    if (view !== this.view || this.tab !== "refs") return;
-    if (!refs.length) return void this.body.replaceChildren(note("No reference list found in this PDF."));
-    const head = div("sidebar-subhead");
-    const counts = { arxiv: 0, ads: 0, missing: 0 };
-    const updateHead = () => {
-      const done = counts.arxiv + counts.ads + counts.missing;
-      head.textContent = `${refs.length} references${done ? ` · ${counts.arxiv} on arXiv${counts.ads ? ` · ${counts.ads} ADS only` : ""}${counts.missing ? ` · ${counts.missing} not found` : ""}` : ""}`;
-    };
-    updateHead();
-    const ul = document.createElement("ul");
-    ul.className = "refs-list";
-    // Looked up as they scroll into view, one after another.
-    let chain: Promise<unknown> = Promise.resolve();
-    this.refsObserver = new IntersectionObserver(
-      (seen) => {
-        for (const e of seen) {
-          if (!e.isIntersecting) continue;
-          const li = e.target as HTMLElement & { resolve?: () => Promise<void> };
-          this.refsObserver!.unobserve(li);
-          chain = chain.then(() => li.resolve?.());
-        }
-      },
-      { root: this.body, rootMargin: "200px" },
-    );
-    for (const { entry, dest } of refs) {
-      const li = document.createElement("li") as HTMLLIElement & { resolve?: () => Promise<void> };
-      const text = div("ref-text");
-      text.textContent = entry.label ? `[${entry.label}] ${entry.text}` : entry.text;
-      const status = div("ref-status");
-      status.textContent = "…";
-      li.append(text, status);
-      li.resolve = async () => {
-        const [res, cited] = await Promise.all([view.lookup(dest).catch(() => null), view.citedAt(dest)]);
-        if (view !== this.view) return;
-        const actions: HTMLElement[] = [];
-        if (cited) {
-          const show = button("Show ↓", "Go to where the paper cites it, and open it there", () => {
-            void view.openCitation(dest);
-            if (narrow()) this.setOpen(false, this.tab);
-          });
-          actions.push(show);
-        }
-        if (res?.status === "found") {
-          counts.arxiv++;
-          status.textContent = `arXiv:${res.arxivId}`;
-          status.className = "ref-status found";
-          actions.push(
-            button("Open ↗", "Open it as the main paper", () => this.opts.onOpenArxiv(res.arxivId)),
-            link("abs ↗", `https://arxiv.org/abs/${res.arxivId}`),
-          );
-        } else if (res?.bibcode) {
-          counts.ads++;
-          status.textContent = "Published, not on arXiv";
-          status.className = "ref-status ads";
-          actions.push(link("ADS ↗", `https://ui.adsabs.harvard.edu/abs/${encodeURIComponent(res.bibcode)}/abstract`));
-        } else {
-          counts.missing++;
-          status.textContent = res?.status === "error" ? "Lookup failed" : "Not found";
-          status.className = "ref-status missing";
-        }
-        updateHead();
-        const row = div("ref-actions");
-        row.append(...actions);
-        status.append(row);
-      };
-      this.refsObserver.observe(li);
-      ul.append(li);
-    }
-    this.body.replaceChildren(head, ul);
   }
 
   // --- Cited by ---------------------------------------------------------------------------

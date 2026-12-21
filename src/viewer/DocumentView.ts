@@ -478,46 +478,6 @@ export class DocumentView implements PageHost {
     return renderRegion(target.page, region, kind === "equation" ? Math.min(760, window.innerWidth - 40) : 560);
   }
 
-  // --- The bibliography, for the sidebar's References tab -------------------------------
-
-  /** Every reference, in order, with the destination its citations use. */
-  async references() {
-    return this.bib ? this.bib.listEntries() : [];
-  }
-
-  /** What a reference resolves to (shared with hover previews and panels). */
-  lookup(dest: string) {
-    return this.resolution(dest);
-  }
-
-  /** Whether the text cites this destination anywhere (so "Show" can go there). */
-  async citedAt(dest: string): Promise<{ page: PageView; link: PdfLink } | null> {
-    for (const page of this.pages) {
-      const link = (await page.getLinks()).find((l) => l.kind === "cite" && l.dest === dest);
-      if (link) return { page, link };
-    }
-    return null;
-  }
-
-  /** Scrolls to the first place citing `dest` and opens its panel there. */
-  async openCitation(dest: string): Promise<boolean> {
-    const at = await this.citedAt(dest);
-    if (!at) return false;
-    const { page, link } = at;
-    const y = page.el.offsetTop + page.offsetOf(Math.max(link.rect[1], link.rect[3]));
-    this.el.scrollTop = y - this.el.clientHeight * 0.3;
-    // Once the page has drawn its links: open as a click would.
-    for (let i = 0; i < 20; i++) {
-      await new Promise((r) => setTimeout(r, 150));
-      const el = [...page.el.querySelectorAll<HTMLElement>(".pdf-link")].find((a) => (a as HTMLElement & { link?: PdfLink }).link === link);
-      if (el) {
-        this.onLinkClick(page, link, el);
-        return true;
-      }
-    }
-    return false;
-  }
-
   /** The (cached) lookup of the paper a citation destination refers to. */
   private resolution(dest: string): Promise<Resolution | null> {
     let res = this.resolutions.get(dest);

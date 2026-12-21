@@ -185,12 +185,9 @@ under `syncs/`, apart from swipe's.
   dismiss; the card stays, marked "★ Saved" or "✕ Dismissed", and papers
   already in your library show where they are. Only papers on arXiv are
   listed. It works on the web version too (no server needed).
-- **References and Cited by** (sidebar). *Refs* lists the paper's whole
-  bibliography as read from the PDF, each entry looked up as it scrolls into
-  view (on arXiv, published but only on ADS, or not found), with **Show ↓**
-  to go to where it is cited and open it inline. *Cited by* lists the papers
-  citing it (INSPIRE, else Semantic Scholar), newest first; a panel's
-  **Cited by** shows those of the paper in it.
+- **Cited by** (sidebar): the papers citing the one you read (INSPIRE,
+  else Semantic Scholar), newest first; a panel's **Cited by** shows those
+  of the paper in it.
 - **Highlights and notes.** Select text on a page (of the main paper or one
   in a panel): **Highlight** or **Note…**. Click a highlight (anywhere on it, or its
   marker, ✎ for a note) to write a note or **Remove highlight**. Notes show on the pages, at the top of the

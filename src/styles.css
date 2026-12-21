@@ -1726,39 +1726,14 @@ input::placeholder {
   font-size: 12px;
   white-space: nowrap;
 }
-.refs-list,
 .citedby-list {
   list-style: none;
   margin: 0;
   padding: 0;
 }
-.refs-list li,
 .citedby-list li {
   padding: 8px 10px;
   border-bottom: 1px solid var(--glass-line);
-}
-.ref-text {
-  font-family: var(--serif);
-  font-size: 13px;
-  line-height: 1.35;
-  color: #3a352d;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
-  overflow: hidden;
-}
-.ref-status {
-  margin-top: 4px;
-  font-size: 11.5px;
-  color: var(--muted);
-}
-.ref-status.found {
-  color: var(--ink);
-  font-family: ui-monospace, Menlo, monospace;
-}
-.ref-status.ads {
-  color: #8a6a1a;
 }
 .ref-actions {
   display: flex;
