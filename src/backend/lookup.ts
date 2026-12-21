@@ -1,0 +1,309 @@
+// Looks references and papers up on arXiv, INSPIRE-HEP, NASA ADS and
+// Semantic Scholar. Runs wherever it is given a fetch: the dev server
+// (server/api.ts) and the browser extension, whose pages may call these
+// services directly.
+
+export interface LookupEnv {
+  fetch(url: string, init?: RequestInit): Promise<Response>;
+  /**
+   * Requests `url` without following redirects. `location` is the redirect
+   * target (null when unknown: a browser following a redirect into a site it
+   * may not read).
+   */
+  probeRedirect(url: string): Promise<{ status: number; location: string | null }>;
+  cache: { get(key: string): unknown; set(key: string, value: unknown): void };
+}
+
+export interface LookupResult {
+  arxivId: string | null;
+  title?: string;
+  /** An ADS bibcode known to exist. */
+  bibcode?: string;
+}
+
+export interface PaperInfo {
+  arxivId: string;
+  title: string | null;
+  authors: string[];
+  authorCount: number;
+  abstract: string | null;
+  year: number | null;
+  /** "Astrophys.J.Lett. 934, L7" */
+  journal: string | null;
+  citations: number | null;
+  inspireId: number | null;
+}
+
+export class LookupError extends Error {}
+
+const STOP_WORDS = new Set(
+  "the and for with from into onto over under via are was were its their this that these those not but can".split(" "),
+);
+export const ARXIV_ID = /^(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?\/\d{7})(v\d+)?$/;
+
+interface InspireHit {
+  control_number?: number;
+  first_author?: { full_name?: string; last_name?: string };
+  author_count?: number;
+  arxiv_eprints?: { value: string }[];
+  titles?: { title: string }[];
+  abstracts?: { value: string; source?: string }[];
+  citation_count?: number;
+  publication_info?: { year?: number; journal_title?: string; journal_volume?: string; artid?: string; page_start?: string }[];
+  preprint_date?: string;
+  collaborations?: { value: string }[];
+}
+
+export function createLookup(env: LookupEnv) {
+  async function cached<T>(key: string, compute: () => Promise<T>): Promise<T> {
+    const hit = env.cache.get(key);
+    if (hit !== undefined) return hit as T;
+    const value = await compute();
+    env.cache.set(key, value);
+    return value;
+  }
+
+  /** Runs requests one at a time, `gap` ms apart. */
+  function throttle(gap: number) {
+    let chain: Promise<unknown> = Promise.resolve();
+    return <T>(task: () => Promise<T>): Promise<T> => {
+      const run = chain.then(task);
+      chain = run.catch(() => undefined).then(() => new Promise((r) => setTimeout(r, gap)));
+      return run;
+    };
+  }
+  const arxivQueue = throttle(3000); // arXiv asks API clients for 3 s between requests
+  const inspireQueue = throttle(400); // INSPIRE allows 15 requests per 5 s
+  const adsQueue = throttle(300);
+
+  const INSPIRE_FIELDS =
+    "control_number,arxiv_eprints,titles,publication_info,first_author,author_count,abstracts,citation_count,preprint_date,collaborations";
+
+  function inspireSearch(query: string, size = 5): Promise<InspireHit[]> {
+    const url = `https://inspirehep.net/api/literature?size=${size}&fields=${INSPIRE_FIELDS}&q=${encodeURIComponent(query)}`;
+    return inspireQueue(async () => {
+      const res = await env.fetch(url, { headers: { Accept: "application/json" } });
+      if (!res.ok) throw new LookupError(`INSPIRE answered ${res.status}`);
+      const data = (await res.json()) as { hits: { hits: { metadata: InspireHit }[] } };
+      return data.hits.hits.map((h) => h.metadata);
+    });
+  }
+  const fromInspire = (hit: InspireHit | undefined): LookupResult | null =>
+    hit?.arxiv_eprints?.[0] ? { arxivId: hit.arxiv_eprints[0].value, title: hit.titles?.[0]?.title } : null;
+
+  function arxivQuery(params: string): Promise<string> {
+    return arxivQueue(async () => {
+      const res = await env.fetch(`https://export.arxiv.org/api/query?${params}`);
+      if (!res.ok) throw new LookupError(`arXiv API answered ${res.status}`);
+      return res.text();
+    });
+  }
+
+  function resolveTitle(title: string, year: number | null): Promise<LookupResult> {
+    return cached(`title:${normalize(title)}:${year ?? ""}`, async () => {
+      // arXiv drops stop words from its index, so a ti:for term matches nothing.
+      // Numbers ("100,000+") rarely survive arXiv's title tokenizer either.
+      const words = normalize(title)
+        .split(" ")
+        .filter((w) => w.length > 2 && !STOP_WORDS.has(w) && !/\d/.test(w))
+        .slice(0, 12);
+      if (words.length === 0) return { arxivId: null };
+      const xml = await arxivQuery(`search_query=${words.map((w) => `ti:${w}`).join("+AND+")}&max_results=5`);
+      let best: { arxivId: string; title: string; score: number } | null = null;
+      for (const entry of xml.split("<entry>").slice(1)) {
+        const id = /<id>https?:\/\/arxiv\.org\/abs\/([^<]+?)(v\d+)?<\/id>/.exec(entry)?.[1];
+        const found = /<title>([\s\S]*?)<\/title>/.exec(entry)?.[1]?.replace(/\s+/g, " ").trim();
+        const published = Number(/<published>(\d{4})/.exec(entry)?.[1]);
+        if (!id || !found) continue;
+        // A preprint does not appear long after the work citing it was published.
+        if (year && published > year + 1) continue;
+        const score = titleMatch(title, found);
+        if (!best || score > best.score) best = { arxivId: id, title: found, score };
+      }
+      return best && best.score >= 0.9 ? { arxivId: best.arxivId, title: best.title } : { arxivId: null };
+    });
+  }
+
+  // The ADS link gateway redirects a bibcode to its arXiv page if it has one,
+  // to the publisher if it exists without one, and answers 404 otherwise.
+  function adsEprint(bibcode: string): Promise<{ arxivId: string | null; exists: boolean }> {
+    const url = `https://ui.adsabs.harvard.edu/link_gateway/${encodeURIComponent(bibcode)}/EPRINT_HTML`;
+    return adsQueue(async () => {
+      const { status, location } = await env.probeRedirect(url);
+      if (status >= 300 && status < 400) {
+        return { arxivId: /arxiv\.org\/abs\/(.+?)(?:v\d+)?$/.exec(location ?? "")?.[1] ?? null, exists: true };
+      }
+      if (status === 404) return { arxivId: null, exists: false };
+      throw new LookupError(`ADS answered ${status}`);
+    });
+  }
+
+  function resolveJournal(
+    journal: string,
+    volume: string,
+    page: string,
+    year: number | null,
+    bibcodes: string[],
+    surname: string | null,
+  ): Promise<LookupResult> {
+    // "journal2": results carry bibcodes that exist without an eprint.
+    const key = `journal2:${journal},${volume},${page},${year ?? ""},${bibcodes.join(",")},${surname ?? ""}`;
+    return cached(key, async () => {
+      let hit: InspireHit | undefined;
+      const monthly = /^(JCAP|JHEP)$/.test(journal);
+      if (monthly && /^(19|20)\d\d$/.test(volume)) {
+        // "JCAP 2021, 020": the volume is the month, which the reference
+        // omits. Ask for all twelve and pick by first author.
+        const months = Array.from({ length: 12 }, (_, i) => `j ${journal},${String(i + 1).padStart(2, "0")},${page}`);
+        const hits = await inspireSearch(`(${months.join(" or ")}) and jy ${volume}`, 12);
+        hit = surname ? hits.find((h) => normalizeName(h.first_author?.last_name ?? "").startsWith(surname)) : undefined;
+        if (!hit && hits.length === 1) hit = hits[0];
+      } else {
+        // JCAP and JHEP number volumes by month, so the year tells them apart.
+        const byYear = year && monthly ? ` and jy ${year}` : "";
+        const hits = await inspireSearch(`j ${journal},${volume},${page}${byYear}`);
+        // Several hits: prefer the one published in the cited year.
+        hit = hits.length > 1 && year ? (hits.find((h) => h.publication_info?.some((p) => p.year === year)) ?? hits[0]) : hits[0];
+      }
+      const found = fromInspire(hit);
+      if (found) return found;
+      // INSPIRE holds less of astronomy than ADS does.
+      for (const bibcode of bibcodes.slice(0, 3)) {
+        const { arxivId, exists } = await adsEprint(bibcode);
+        // A bibcode that exists without an eprint still gives an ADS page to link to.
+        if (exists) return { arxivId, bibcode };
+      }
+      return { arxivId: null };
+    });
+  }
+
+  async function resolveDoi(doi: string): Promise<LookupResult> {
+    const key = doi.toLowerCase();
+    const inspire = await cached(`doi-inspire:${key}`, async () => fromInspire((await inspireSearch(`doi ${doi}`))[0]) ?? { arxivId: null });
+    if (inspire.arxivId) return inspire;
+    try {
+      return await cached(`doi-s2:${key}`, async () => {
+        const res = await env.fetch(`https://api.semanticscholar.org/graph/v1/paper/DOI:${encodeURIComponent(doi)}?fields=title,externalIds`);
+        if (res.status === 404) return { arxivId: null };
+        // 429 is common without an API key: not cached, and not an error to
+        // the caller since INSPIRE already answered.
+        if (!res.ok) throw new LookupError(`Semantic Scholar answered ${res.status}`);
+        const data = (await res.json()) as { title?: string; externalIds?: { ArXiv?: string } };
+        return { arxivId: data.externalIds?.ArXiv ?? null, title: data.title };
+      });
+    } catch {
+      return { arxivId: null };
+    }
+  }
+
+  /** Title, authors, abstract, year and citations of an arXiv paper. */
+  function paperInfo(id: string): Promise<PaperInfo> {
+    const bare = id.replace(/v\d+$/, "");
+    return cached(`paper:${bare}`, async () => {
+      const hit = (await inspireSearch(`arxiv:${bare}`, 1))[0];
+      if (hit?.titles?.[0]) {
+        const pub = hit.publication_info?.find((p) => p.journal_title);
+        const collaboration = hit.collaborations?.[0]?.value;
+        const first = hit.first_author?.full_name;
+        return {
+          arxivId: bare,
+          title: hit.titles[0].title,
+          authors: collaboration ? [`${collaboration} Collaboration`] : first ? [first] : [],
+          authorCount: hit.author_count ?? 0,
+          abstract: (hit.abstracts?.find((a) => a.source === "arXiv") ?? hit.abstracts?.[0])?.value ?? null,
+          year: pub?.year ?? (Number(hit.preprint_date?.slice(0, 4)) || null),
+          journal: pub ? `${pub.journal_title} ${pub.journal_volume ?? ""}${pub.artid || pub.page_start ? `, ${pub.artid ?? pub.page_start}` : ""}`.trim() : null,
+          citations: hit.citation_count ?? null,
+          inspireId: hit.control_number ?? null,
+        };
+      }
+      // Not in INSPIRE (most of computer science, much of astronomy): arXiv.
+      const xml = await arxivQuery(`id_list=${encodeURIComponent(bare)}`);
+      const entry = xml.split("<entry>")[1] ?? "";
+      const tag = (name: string) => new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`).exec(entry)?.[1]?.replace(/\s+/g, " ").trim() ?? null;
+      const authors = [...entry.matchAll(/<author>\s*<name>([^<]+)<\/name>/g)].map((m) => m[1].trim());
+      return {
+        arxivId: bare,
+        title: tag("title"),
+        authors: authors.slice(0, 1),
+        authorCount: authors.length,
+        abstract: tag("summary"),
+        year: Number(tag("published")?.slice(0, 4)) || null,
+        journal: tag("arxiv:journal_ref"),
+        citations: null,
+        inspireId: null,
+      };
+    });
+  }
+
+  /** BibTeX for an arXiv paper: INSPIRE's when it has the paper, else built from arXiv's record. */
+  function bibtex(id: string): Promise<string> {
+    const bare = id.replace(/v\d+$/, "");
+    return cached(`bibtex:${bare}`, async () => {
+      const text = await inspireQueue(async () => {
+        const res = await env.fetch(`https://inspirehep.net/api/literature?q=${encodeURIComponent(`arxiv:${bare}`)}&format=bibtex&size=1`);
+        return res.ok ? res.text() : "";
+      });
+      if (text.trim().startsWith("@")) return text.trim();
+      const info = await paperInfo(bare);
+      const surname = (info.authors[0] ?? "Unknown").split(/[\s,]+/).filter(Boolean).pop() ?? "Unknown";
+      const key = `${surname.replace(/[^A-Za-z]/g, "")}:${info.year ?? ""}`;
+      return [
+        `@article{${key},`,
+        `    author = "${info.authors[0] ?? ""}${info.authorCount > 1 ? " and others" : ""}",`,
+        `    title = "{${info.title ?? ""}}",`,
+        `    eprint = "${bare}",`,
+        `    archivePrefix = "arXiv",`,
+        info.year ? `    year = "${info.year}"` : "",
+        "}",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    });
+  }
+
+  /** The lookups references need, by the names the client uses. */
+  function resolve(kind: string, params: Record<string, string>): Promise<LookupResult> {
+    const year = Number(params.y ?? params.year) || null;
+    if (kind === "title") return resolveTitle(params.q ?? "", year);
+    if (kind === "doi") return resolveDoi(params.doi ?? "");
+    if (kind === "journal") {
+      const { j, v, p } = params;
+      if (!j || !v || !p) throw new LookupError("j, v and p are required");
+      const bibcodes = (params.b ?? "").split(",").filter((b) => /^\d{4}.{14}[A-Z]$/.test(b));
+      return resolveJournal(j, v, p, year, bibcodes, params.s ? normalizeName(params.s) : null);
+    }
+    throw new LookupError(`unknown lookup: ${kind}`);
+  }
+
+  return { resolve, paperInfo, bibtex };
+}
+
+export type Lookup = ReturnType<typeof createLookup>;
+
+/** Lower case, no diacritics, for comparing surnames. */
+function normalizeName(name: string) {
+  return name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
+function normalize(s: string) {
+  return s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/**
+ * How well an arXiv title matches a cited one: 1 when equal, 0.9 when the
+ * citation is a shortened form (a prefix of at least three words), else the
+ * token similarity. Loose matches pick the wrong paper ("Long short-term
+ * memory" vs "Associative long short-term memory"), so callers want >= 0.9.
+ */
+export function titleMatch(cited: string, found: string) {
+  const a = normalize(cited);
+  const b = normalize(found);
+  if (a === b) return 1;
+  if (b.startsWith(`${a} `) && a.split(" ").length >= 3) return 0.9;
+  const ta = new Set(a.split(" "));
+  const tb = new Set(b.split(" "));
+  let common = 0;
+  for (const t of ta) if (tb.has(t)) common++;
+  return (2 * common) / (ta.size + tb.size || 1);
+}

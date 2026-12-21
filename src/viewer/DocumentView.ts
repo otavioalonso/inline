@@ -5,7 +5,8 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 import { Bibliography, type BibEntry } from "../citations/bibliography";
 import { findArxivUrl, resolveEntry, type Resolution } from "../citations/resolve";
 import { textItems } from "../citations/text";
-import { arxivPdfUrl, openPdf, type PdfSource } from "../pdf";
+import { backend } from "../backend";
+import { openPdf, type PdfSource } from "../pdf";
 import { computeCut } from "./cut";
 import { InlinePanel } from "./InlinePanel";
 import { div, PageView, type PageHost, type PdfLink } from "./PageView";
@@ -277,7 +278,7 @@ export class DocumentView implements PageHost {
     try {
       // Fetched here rather than by pdf.js so that server errors are readable
       // and progress can be shown.
-      const data = await download(arxivPdfUrl(arxivId), (loaded, total) => {
+      const data = await download(backend.pdfUrl(arxivId), (loaded, total) => {
         if (!alive()) return;
         panel.setProgress(total ? loaded / total : null);
         panel.setStatus(`Downloading ${formatBytes(loaded)}${total ? ` of ${formatBytes(total)}` : ""}…`, "busy");
@@ -400,9 +401,9 @@ const titles = new Map<string, Promise<string | null>>();
 function arxivTitle(id: string): Promise<string | null> {
   let title = titles.get(id);
   if (!title) {
-    title = fetch(`${import.meta.env.BASE_URL}api/title?arxiv=${encodeURIComponent(id)}`)
-      .then((r) => (r.ok ? r.json() : { title: null }))
-      .then((b: { title?: string | null }) => b.title ?? null)
+    title = backend
+      .paperInfo(id)
+      .then((info) => info.title)
       .catch(() => null);
     titles.set(id, title);
   }

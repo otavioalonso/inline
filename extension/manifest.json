@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Inline",
+  "version": "0.2.0",
+  "description": "Opens arXiv PDFs in a reader where clicking a citation opens the cited paper inline, under the citing line.",
+  "action": { "default_title": "Open Inline" },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["declarativeNetRequest"],
+  "host_permissions": [
+    "https://arxiv.org/*",
+    "https://www.arxiv.org/*",
+    "https://export.arxiv.org/*",
+    "https://inspirehep.net/*",
+    "https://ui.adsabs.harvard.edu/*",
+    "https://api.semanticscholar.org/*"
+  ],
+  "web_accessible_resources": [{ "resources": ["index.html"], "matches": ["https://arxiv.org/*", "https://www.arxiv.org/*"] }],
+  "content_security_policy": { "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'" }
+}

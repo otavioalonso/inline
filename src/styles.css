@@ -76,6 +76,12 @@ button:hover,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.doc-name a {
+  margin-left: 6px;
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 12px;
+}
 .zoom {
   display: flex;
   align-items: center;

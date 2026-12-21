@@ -1,7 +1,8 @@
 import "pdfjs-dist/web/pdf_viewer.css";
 import "./styles.css";
 import { findArxivId } from "./citations/resolve";
-import { arxivPdfUrl, type PdfSource } from "./pdf";
+import { backend } from "./backend";
+import type { PdfSource } from "./pdf";
 import { DocumentView } from "./viewer/DocumentView";
 
 const viewer = document.querySelector<HTMLElement>(".viewer")!;
@@ -12,7 +13,7 @@ const zoomLevel = document.querySelector<HTMLElement>(".zoom-level")!;
 
 let view: DocumentView | undefined;
 
-async function show(source: PdfSource, name: string) {
+async function show(source: PdfSource, name: string, arxivId?: string) {
   view?.destroy();
   view = new DocumentView({
     depth: 0,
@@ -20,7 +21,11 @@ async function show(source: PdfSource, name: string) {
     onScaleChange: (s) => (zoomLevel.textContent = `${Math.round(s * 100)}%`),
   });
   viewer.replaceChildren(view.el);
-  docName.textContent = name;
+  docName.replaceChildren(name);
+  if (arxivId) {
+    // The original pages; "?inline=0" keeps the extension from redirecting.
+    docName.append(" ", link("abs ↗", `https://arxiv.org/abs/${arxivId}`), " ", link("PDF ↗", `https://arxiv.org/pdf/${arxivId}?inline=0`));
+  }
   document.title = `${name} · inline`;
   try {
     await view.load(source);
@@ -37,7 +42,16 @@ function openInput(value: string, push = true) {
   const id = findArxivId(value) ?? (/^(\d{4}\.\d{4,5}|[a-z-]+(\.[A-Z]{2})?\/\d{7})(v\d+)?$/.test(value) ? value : null);
   const params = new URLSearchParams(id ? { arxiv: id } : { url: value });
   if (push) history.pushState(null, "", `?${params}`);
-  void (id ? show({ url: arxivPdfUrl(id) }, `arXiv:${id}`) : show({ url: value }, value.split("/").pop() || value));
+  void (id ? show({ url: backend.pdfUrl(id) }, `arXiv:${id}`, id) : show({ url: value }, value.split("/").pop() || value));
+}
+
+function link(text: string, href: string) {
+  const a = document.createElement("a");
+  a.textContent = text;
+  a.href = href;
+  a.target = "_blank";
+  a.rel = "noopener";
+  return a;
 }
 
 function openFromLocation() {

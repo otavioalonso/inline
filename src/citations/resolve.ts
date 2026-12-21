@@ -1,5 +1,6 @@
 // Turns a bibliography entry into an arXiv id, cheapest evidence first:
 // an explicit id in the text or a link, then a DOI lookup, then a title search.
+import { backend, type LookupResult } from "../backend";
 import type { BibEntry } from "./bibliography";
 import { adsBibcode, findJournalRef } from "./journal";
 import { firstSurname } from "./references";
@@ -156,10 +157,11 @@ export async function resolveEntry(entry: BibEntry): Promise<Resolution> {
   const year = findYear(entry.text);
   const lookup = async (kind: "doi" | "journal" | "title", label: string, params: Record<string, string>) => {
     tried.push(`${kind} “${label}”`);
-    const res = await fetch(`${import.meta.env.BASE_URL}api/resolve/${kind}?${new URLSearchParams(params)}`);
-    const body = (await res.json()) as { arxivId?: string | null; title?: string; bibcode?: string; error?: string };
-    if (!res.ok || body.error) {
-      failure = body.error ?? `HTTP ${res.status}`;
+    let body: LookupResult;
+    try {
+      body = await backend.resolve(kind, params);
+    } catch (err) {
+      failure = err instanceof Error ? err.message : String(err);
       return null;
     }
     answered = true;

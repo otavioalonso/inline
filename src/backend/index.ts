@@ -1,0 +1,74 @@
+// Where lookups and PDFs come from. On the dev server: its /api routes. In
+// the browser extension (built with `--mode extension`): the lookup core runs
+// in the page, which the extension's host permissions let call arXiv, INSPIRE
+// and ADS directly; results are cached in localStorage.
+import { createLookup, type LookupResult, type PaperInfo } from "./lookup";
+
+export type { LookupResult, PaperInfo };
+
+export interface Backend {
+  resolve(kind: "title" | "doi" | "journal", params: Record<string, string>): Promise<LookupResult>;
+  paperInfo(arxivId: string): Promise<PaperInfo>;
+  bibtex(arxivId: string): Promise<string>;
+  pdfUrl(arxivId: string): string;
+}
+
+export const isExtension = import.meta.env.MODE === "extension";
+const base = import.meta.env.BASE_URL;
+
+/** Local fixtures served as if from arXiv (impossible ids, see fixtures/src). */
+const isFixture = (id: string) => /^9912\./.test(id);
+
+function serverBackend(): Backend {
+  async function get(path: string, params: Record<string, string>) {
+    const res = await fetch(`${base}api/${path}?${new URLSearchParams(params)}`);
+    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`);
+    return res;
+  }
+  return {
+    resolve: async (kind, params) => (await get(`resolve/${kind}`, params)).json(),
+    paperInfo: async (arxivId) => (await get("paper", { arxiv: arxivId })).json(),
+    bibtex: async (arxivId) => (await get("bibtex", { arxiv: arxivId })).text(),
+    pdfUrl: (arxivId) => `${base}api/arxiv/${arxivId}.pdf`,
+  };
+}
+
+function directBackend(): Backend {
+  const prefix = "inline:lookup:";
+  const lookup = createLookup({
+    fetch: (url, init) => fetch(url, init),
+    async probeRedirect(url) {
+      // Pages cannot read a redirect's target without following it. Following
+      // into arxiv.org (a permitted host) shows the final URL; a publisher's
+      // site refuses to be read, which still tells that the bibcode exists.
+      try {
+        const res = await fetch(url, { redirect: "follow" });
+        if (res.redirected) return { status: 302, location: res.url };
+        return { status: res.status, location: null };
+      } catch {
+        return { status: 302, location: null };
+      }
+    },
+    cache: {
+      get(key) {
+        const raw = localStorage.getItem(prefix + key);
+        return raw === null ? undefined : JSON.parse(raw);
+      },
+      set(key, value) {
+        try {
+          localStorage.setItem(prefix + key, JSON.stringify(value));
+        } catch {
+          // Storage full: lookups still work, uncached.
+        }
+      },
+    },
+  });
+  return {
+    resolve: (kind, params) => lookup.resolve(kind, params),
+    paperInfo: (arxivId) => lookup.paperInfo(arxivId),
+    bibtex: (arxivId) => lookup.bibtex(arxivId),
+    pdfUrl: (arxivId) => (isFixture(arxivId) ? `${base}fixtures/${arxivId}.pdf` : `https://arxiv.org/pdf/${arxivId}`),
+  };
+}
+
+export const backend: Backend = isExtension ? directBackend() : serverBackend();

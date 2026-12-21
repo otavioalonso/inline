@@ -18,8 +18,5 @@ export function openPdf(source: PdfSource): Promise<PDFDocumentProxy> {
   }).promise;
 }
 
-export function arxivPdfUrl(id: string) {
-  return `${import.meta.env.BASE_URL}api/arxiv/${id}.pdf`;
-}
 
 export { pdfjs };

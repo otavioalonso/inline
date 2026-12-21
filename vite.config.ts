@@ -48,7 +48,34 @@ function pdfjsAssetsPlugin(): Plugin {
   };
 }
 
-export default defineConfig({
-  plugins: [apiPlugin(), pdfjsAssetsPlugin()],
-  build: { target: "es2022" },
-});
+/**
+ * `vite build --mode extension`: the browser extension in dist-extension/,
+ * loadable unpacked. It needs no server (see src/backend/index.ts), and
+ * carries the manifest, background script and offline fixtures.
+ */
+function extensionPlugin(): Plugin {
+  return {
+    name: "inline-extension",
+    generateBundle() {
+      for (const name of readdirSync(join(root, "extension"))) {
+        this.emitFile({ type: "asset", fileName: name, source: readFileSync(join(root, "extension", name)) });
+      }
+      for (const name of readdirSync(join(root, "fixtures/arxiv"))) {
+        this.emitFile({ type: "asset", fileName: `fixtures/${name}`, source: readFileSync(join(root, "fixtures/arxiv", name)) });
+      }
+    },
+  };
+}
+
+export default defineConfig(({ mode }) =>
+  mode === "extension"
+    ? {
+        base: "./",
+        plugins: [pdfjsAssetsPlugin(), extensionPlugin()],
+        build: { target: "es2022", outDir: "dist-extension", emptyOutDir: true },
+      }
+    : {
+        plugins: [apiPlugin(), pdfjsAssetsPlugin()],
+        build: { target: "es2022" },
+      },
+);
