@@ -8,12 +8,22 @@
   <body>
     <header class="toolbar">
       <span class="brand">inline</span>
+      <div class="nav">
+        <button type="button" data-nav="back" title="Back (Alt+←)">‹</button>
+        <button type="button" data-nav="forward" title="Forward (Alt+→)">›</button>
+      </div>
       <form class="open-form">
         <input name="source" placeholder="arXiv id or PDF URL" autocomplete="off" spellcheck="false" />
         <button type="submit">Open</button>
         <label class="file-button">File…<input type="file" accept="application/pdf" hidden /></label>
       </form>
       <span class="doc-name"></span>
+      <form class="find-form">
+        <input name="find" placeholder="Find (Ctrl+F)" autocomplete="off" spellcheck="false" />
+        <span class="find-count"></span>
+        <button type="button" data-find="-1" title="Previous (Shift+Enter)">↑</button>
+        <button type="button" data-find="1" title="Next (Enter)">↓</button>
+      </form>
       <div class="zoom">
         <button type="button" data-zoom="out" title="Zoom out (−)">−</button>
         <span class="zoom-level">100%</span>

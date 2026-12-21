@@ -29,6 +29,8 @@ interface Layer {
   el: HTMLDivElement;
   canvas: HTMLCanvasElement;
   text: HTMLDivElement;
+  /** Search matches. */
+  marks: HTMLDivElement;
   links: HTMLDivElement;
   textLayer?: TextLayer;
 }
@@ -49,6 +51,8 @@ export class PageView {
   private renderToken = 0;
   private textContent?: Promise<TextContent>;
   private activeLink?: PdfLink;
+  private marks: number[][] = [];
+  private activeMark = -1;
   private links?: Promise<PdfLink[]>;
 
   constructor(
@@ -185,6 +189,31 @@ export class PageView {
     this.layout();
   }
 
+  /** Highlights search matches (PDF rects); `active` is the current one, or -1. */
+  setMarks(rects: number[][], active = -1) {
+    this.marks = rects;
+    this.activeMark = active;
+    for (const layer of this.layers) this.drawMarks(layer);
+  }
+
+  private drawMarks(layer: Layer) {
+    const viewport = this.viewport;
+    layer.marks.replaceChildren(
+      ...this.marks.map((rect, i) => {
+        const [x1, y1] = viewport.convertToViewportPoint(rect[0], rect[1]);
+        const [x2, y2] = viewport.convertToViewportPoint(rect[2], rect[3]);
+        const mark = div(i === this.activeMark ? "find-mark active" : "find-mark");
+        Object.assign(mark.style, {
+          left: `${Math.min(x1, x2)}px`,
+          top: `${Math.min(y1, y2)}px`,
+          width: `${Math.abs(x2 - x1)}px`,
+          height: `${Math.abs(y2 - y1)}px`,
+        });
+        return mark;
+      }),
+    );
+  }
+
   /** Highlights the link whose panel is open; survives re-renders. */
   setActiveLink(link: PdfLink | undefined) {
     this.activeLink = link;
@@ -225,6 +254,7 @@ export class PageView {
       this.bottom!.style.height = `${height - cut}px`;
       this.layers[1].el.style.top = `${-cut}px`;
     }
+    for (const layer of this.layers) this.drawMarks(layer);
     if (this.renderedScale !== this.viewport.scale) {
       // Keep the stale bitmap, stretched, until the new one is ready.
       for (const layer of this.layers) {
@@ -238,9 +268,12 @@ export class PageView {
     const canvas = document.createElement("canvas");
     canvas.className = "page-canvas";
     const text = div("textLayer");
+    const marks = div("find-layer");
     const links = div("link-layer");
-    el.append(canvas, text, links);
-    return { el, canvas, text, links };
+    el.append(canvas, text, marks, links);
+    const layer = { el, canvas, text, marks, links };
+    this.drawMarks(layer);
+    return layer;
   }
 
   private async fillLayer(layer: Layer) {

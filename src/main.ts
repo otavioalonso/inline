@@ -3,23 +3,54 @@ import "./styles.css";
 import { findArxivId } from "./citations/resolve";
 import { backend } from "./backend";
 import type { PdfSource } from "./pdf";
-import { DocumentView } from "./viewer/DocumentView";
+import { DocumentView, type Position } from "./viewer/DocumentView";
 
 const viewer = document.querySelector<HTMLElement>(".viewer")!;
 const form = document.querySelector<HTMLFormElement>(".open-form")!;
 const fileInput = form.querySelector<HTMLInputElement>("input[type=file]")!;
 const docName = document.querySelector<HTMLElement>(".doc-name")!;
 const zoomLevel = document.querySelector<HTMLElement>(".zoom-level")!;
+const findForm = document.querySelector<HTMLFormElement>(".find-form")!;
+const findInput = findForm.querySelector<HTMLInputElement>("input")!;
+const findCount = findForm.querySelector<HTMLElement>(".find-count")!;
 
 let view: DocumentView | undefined;
+/** The location (search part) the shown document was opened from. */
+let shownKey: string | null = null;
 
-async function show(source: PdfSource, name: string, arxivId?: string) {
+// --- History ----------------------------------------------------------------
+// Each entry keeps its reading position (history.state.position), updated
+// while scrolling, so Back returns to the very place: after opening another
+// paper ("Open ↗" in a panel) or after "Go to ↓".
+
+function savePosition() {
+  if (view) history.replaceState({ ...history.state, position: view.position() }, "");
+}
+
+/** Records the current place as its own history entry before a jump within the document. */
+function beforeJump() {
+  savePosition();
+  history.pushState({ position: view?.position() }, "", location.href);
+}
+
+let scrollTimer: number | undefined;
+function onViewScroll() {
+  clearTimeout(scrollTimer);
+  scrollTimer = window.setTimeout(savePosition, 250);
+}
+
+async function show(source: PdfSource, name: string, arxivId?: string, position?: Position) {
   view?.destroy();
+  clearFind();
+  shownKey = location.search;
   view = new DocumentView({
     depth: 0,
     maxPageWidth: 1000,
     onScaleChange: (s) => (zoomLevel.textContent = `${Math.round(s * 100)}%`),
+    onOpenArxiv: (id) => openInput(id),
+    onBeforeJump: beforeJump,
   });
+  view.el.addEventListener("scroll", onViewScroll, { passive: true });
   viewer.replaceChildren(view.el);
   docName.replaceChildren(name);
   if (arxivId) {
@@ -28,7 +59,9 @@ async function show(source: PdfSource, name: string, arxivId?: string) {
   }
   document.title = `${name} · inline`;
   try {
+    const shown = view;
     await view.load(source);
+    if (position && view === shown) view.restore(position);
   } catch (err) {
     viewer.innerHTML = `<p class="load-error"></p>`;
     viewer.firstElementChild!.textContent = `Could not open ${name}: ${err}`;
@@ -36,13 +69,16 @@ async function show(source: PdfSource, name: string, arxivId?: string) {
 }
 
 /** Opens an arXiv id, an arXiv URL or any PDF URL typed by the user. */
-function openInput(value: string, push = true) {
+function openInput(value: string, push = true, position?: Position) {
   value = value.trim();
   if (!value) return;
   const id = findArxivId(value) ?? (/^(\d{4}\.\d{4,5}|[a-z-]+(\.[A-Z]{2})?\/\d{7})(v\d+)?$/.test(value) ? value : null);
   const params = new URLSearchParams(id ? { arxiv: id } : { url: value });
-  if (push) history.pushState(null, "", `?${params}`);
-  void (id ? show({ url: backend.pdfUrl(id) }, `arXiv:${id}`, id) : show({ url: value }, value.split("/").pop() || value));
+  if (push) {
+    savePosition();
+    history.pushState(null, "", `?${params}`);
+  }
+  void (id ? show({ url: backend.pdfUrl(id) }, `arXiv:${id}`, id, position) : show({ url: value }, value.split("/").pop() || value, undefined, position));
 }
 
 function link(text: string, href: string) {
@@ -54,13 +90,13 @@ function link(text: string, href: string) {
   return a;
 }
 
-function openFromLocation() {
+function openFromLocation(position?: Position) {
   const params = new URLSearchParams(location.search);
   const arxiv = params.get("arxiv");
   const url = params.get("url");
-  if (arxiv) openInput(arxiv, false);
-  else if (url) openInput(url, false);
-  else void show({ url: `${import.meta.env.BASE_URL}samples/demo.pdf` }, "demo.pdf");
+  if (arxiv) openInput(arxiv, false, position);
+  else if (url) openInput(url, false, position);
+  else void show({ url: `${import.meta.env.BASE_URL}samples/demo.pdf` }, "demo.pdf", undefined, position);
 }
 
 async function openFile(file: File) {
@@ -73,7 +109,72 @@ form.addEventListener("submit", (e) => {
   openInput(new FormData(form).get("source") as string);
 });
 fileInput.addEventListener("change", () => fileInput.files?.[0] && void openFile(fileInput.files[0]));
-window.addEventListener("popstate", openFromLocation);
+window.addEventListener("popstate", (e) => {
+  const position = (e.state as { position?: Position } | null)?.position;
+  // Same document: only the place changes (Back after "Go to ↓").
+  if (view && location.search === shownKey) view.restore(position ?? { page: 0, within: 0 });
+  else openFromLocation(position);
+});
+document.querySelector(".nav")!.addEventListener("click", (e) => {
+  const nav = (e.target as HTMLElement).closest<HTMLElement>("[data-nav]")?.dataset.nav;
+  if (nav === "back") history.back();
+  else if (nav === "forward") history.forward();
+});
+
+// --- Find ---------------------------------------------------------------------
+
+let findTimer: number | undefined;
+let lastQuery = "";
+
+function clearFind() {
+  findInput.value = "";
+  lastQuery = "";
+  findCount.textContent = "";
+}
+
+async function runFind() {
+  const query = findInput.value;
+  if (!view || query === lastQuery) return;
+  lastQuery = query;
+  if (!query.trim()) {
+    findCount.textContent = "";
+    await view.find("");
+    return;
+  }
+  findCount.textContent = "…";
+  const shown = view;
+  const count = await view.find(query, (n) => {
+    if (findInput.value === query) findCount.textContent = `${n}…`;
+  });
+  if (view === shown && findInput.value === query) findCount.textContent = count ? `${view.currentMatch}/${count}` : "none";
+}
+
+function stepFind(step: 1 | -1) {
+  if (!view) return;
+  if (findInput.value !== lastQuery) return void runFind();
+  const n = view.findNext(step);
+  if (n) findCount.textContent = `${n}/${view.matchCount}`;
+}
+
+findInput.addEventListener("input", () => {
+  clearTimeout(findTimer);
+  findTimer = window.setTimeout(runFind, 250);
+});
+findForm.addEventListener("submit", (e) => e.preventDefault());
+findInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    stepFind(e.shiftKey ? -1 : 1);
+  } else if (e.key === "Escape") {
+    clearFind();
+    void view?.find("");
+    findInput.blur();
+  }
+});
+findForm.addEventListener("click", (e) => {
+  const step = (e.target as HTMLElement).closest<HTMLElement>("[data-find]")?.dataset.find;
+  if (step) stepFind(Number(step) as 1 | -1);
+});
 
 viewer.addEventListener("dragover", (e) => e.preventDefault());
 viewer.addEventListener("drop", (e) => {
@@ -93,6 +194,12 @@ document.querySelector(".zoom")!.addEventListener("click", (e) => {
 });
 
 document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+    e.preventDefault();
+    findInput.focus();
+    findInput.select();
+    return;
+  }
   if ((e.target as HTMLElement).closest("input, textarea")) return;
   if (e.key === "Escape") void view?.deepestOpen()?.closePanel();
   else if (e.key === "+" || e.key === "=") zoom("in");
@@ -100,4 +207,4 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === "0") zoom("fit");
 });
 
-openFromLocation();
+openFromLocation((history.state as { position?: Position } | null)?.position);

@@ -4,6 +4,7 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { Bibliography, type BibEntry } from "../citations/bibliography";
 import { findArxivUrl, resolveEntry, type Resolution } from "../citations/resolve";
+import { rectOf } from "../citations/layout";
 import { textItems } from "../citations/text";
 import { backend } from "../backend";
 import { openPdf, type PdfSource } from "../pdf";
@@ -20,6 +21,8 @@ interface OpenPanel {
   child?: DocumentView;
   /** Resolves when the opening animation ends. */
   opened?: Promise<void>;
+  /** How far opening scrolled the view to show the panel. */
+  scrolledBy?: number;
 }
 
 /** What a panel shows: a cited paper, an arXiv link, or a place in this document. */
@@ -30,6 +33,21 @@ export interface DocumentViewOptions {
   /** Widest a page gets when fitting the view's width. */
   maxPageWidth?: number;
   onScaleChange?(scale: number): void;
+  /** Opens an arXiv paper as the main document ("Open ↗" in panels). */
+  onOpenArxiv?(arxivId: string): void;
+  /** Called before the view jumps elsewhere in itself, so the place can be kept in history. */
+  onBeforeJump?(): void;
+}
+
+/** A place in a document that survives zoom: a page, and how far down it. */
+export interface Position {
+  page: number;
+  within: number;
+}
+
+interface Match {
+  pageIndex: number;
+  rect: number[];
 }
 
 export class DocumentView implements PageHost {
@@ -48,6 +66,9 @@ export class DocumentView implements PageHost {
   /** The lookups that have finished, to open panels at the right size at once. */
   private settled = new Map<string, Resolution | null>();
   private destroyed = false;
+  private matches: Match[] = [];
+  private activeMatch = -1;
+  private findToken = 0;
   /** Showing a document another view owns (a panel onto the same paper). */
   private borrowed = false;
   private io = new IntersectionObserver((entries) => this.onIntersect(entries), {
@@ -79,6 +100,83 @@ export class DocumentView implements PageHost {
   async adopt(doc: PDFDocumentProxy, bib: Bibliography) {
     this.borrowed = true;
     await this.showDocument(doc, bib);
+  }
+
+  /** The page at the top of the view, and how far down it the view starts. */
+  position(): Position {
+    const page = this.pages.find((p) => p.el.offsetTop + p.el.offsetHeight > this.el.scrollTop);
+    if (!page) return { page: 0, within: 0 };
+    return { page: page.index, within: (this.el.scrollTop - page.el.offsetTop) / page.el.offsetHeight };
+  }
+
+  restore({ page, within }: Position) {
+    const p = this.pages[page];
+    if (p) this.el.scrollTop = p.el.offsetTop + within * p.el.offsetHeight;
+  }
+
+  /**
+   * Finds `query` (case-insensitive, within lines) on every page, highlights
+   * the matches and shows the first after the current position. Calls
+   * `onProgress` as pages are searched; resolves to the number of matches.
+   */
+  async find(query: string, onProgress?: (count: number) => void): Promise<number> {
+    const token = ++this.findToken;
+    for (const p of this.pages) p.setMarks([]);
+    this.matches = [];
+    this.activeMatch = -1;
+    const needle = query.trim().toLowerCase();
+    if (!needle || !this.bib) return 0;
+    const start = this.position().page;
+    for (const page of this.pages) {
+      const layout = await this.bib.layout(page.index);
+      if (token !== this.findToken) return this.matches.length;
+      const rects: number[][] = [];
+      for (const line of layout.lines) {
+        const text = line.text.toLowerCase();
+        for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + needle.length)) {
+          rects.push(rectOf(line, i, i + needle.length));
+        }
+      }
+      for (const rect of rects) this.matches.push({ pageIndex: page.index, rect });
+      page.setMarks(rects);
+      onProgress?.(this.matches.length);
+      // Show the first match at or after where the reader is, once found.
+      if (this.activeMatch < 0 && rects.length && page.index >= start) {
+        this.showMatch(this.matches.length - rects.length);
+      }
+    }
+    if (this.activeMatch < 0 && this.matches.length) this.showMatch(0);
+    return this.matches.length;
+  }
+
+  /** Moves to the next (+1) or previous (-1) match; returns its 1-based number. */
+  findNext(step: 1 | -1): number {
+    if (!this.matches.length) return 0;
+    this.showMatch((this.activeMatch + step + this.matches.length) % this.matches.length);
+    return this.activeMatch + 1;
+  }
+
+  get matchCount() {
+    return this.matches.length;
+  }
+
+  get currentMatch() {
+    return this.activeMatch + 1;
+  }
+
+  private showMatch(index: number) {
+    const previous = this.matches[this.activeMatch];
+    this.activeMatch = index;
+    const match = this.matches[index];
+    const marksOn = (pageIndex: number) => this.matches.filter((m) => m.pageIndex === pageIndex);
+    if (previous && previous.pageIndex !== match.pageIndex) {
+      this.pages[previous.pageIndex].setMarks(marksOn(previous.pageIndex).map((m) => m.rect));
+    }
+    const onPage = marksOn(match.pageIndex);
+    const page = this.pages[match.pageIndex];
+    page.setMarks(onPage.map((m) => m.rect), onPage.indexOf(match));
+    const y = page.el.offsetTop + page.offsetOf(Math.max(match.rect[1], match.rect[3]));
+    this.el.scrollTo({ top: y - this.el.clientHeight / 3, behavior: "smooth" });
   }
 
   /** Shows `el` above the pages, scrolling with them (the cited paper's abstract). */
@@ -249,6 +347,7 @@ export class DocumentView implements PageHost {
     const start = this.el.scrollTop;
     const opened = panel.animate(height, (p) => (this.el.scrollTop = start + want * p));
     open.opened = opened;
+    open.scrolledBy = want;
 
     if (target.kind === "internal") void this.fillInternal(open, target.dest, await textUnder(page, link.rect));
     else void this.fill(open, dest, target.kind === "url" ? target.url : null);
@@ -272,11 +371,17 @@ export class DocumentView implements PageHost {
         label: "Go to ↓",
         title: "Close this and scroll the document there",
         onClick: () => {
-          void this.close(false).then(() => this.goTo(dest));
+          // The place is kept once the panel is gone, as the page then measures.
+          void this.close(false).then(() => {
+            // Back should return to where the reader was, before the panel scrolled.
+            this.el.scrollTop -= open.scrolledBy ?? 0;
+            this.opts.onBeforeJump?.();
+            return this.goTo(dest);
+          });
         },
       },
     ]);
-    const child = new DocumentView({ depth: this.opts.depth + 1 });
+    const child = new DocumentView({ depth: this.opts.depth + 1, onOpenArxiv: this.opts.onOpenArxiv });
     open.child = child;
     panel.body.replaceChildren(child.el);
     await child.adopt(this.doc, this.bib);
@@ -369,11 +474,13 @@ export class DocumentView implements PageHost {
     }
 
     panel.setStatus(`arXiv:${arxivId}`, "ok");
+    const openMain = this.opts.onOpenArxiv;
     panel.setActions([
+      ...(openMain ? [{ label: "Open ↗", title: "Open as the main document (Back returns here)", onClick: () => openMain(arxivId) }] : []),
       { label: "abs ↗", href: `https://arxiv.org/abs/${arxivId}` },
       ...(bibcode ? [{ label: "ADS ↗", href: adsUrl(bibcode) }] : []),
     ]);
-    const child = new DocumentView({ depth: this.opts.depth + 1 });
+    const child = new DocumentView({ depth: this.opts.depth + 1, onOpenArxiv: this.opts.onOpenArxiv });
     open.child = child;
     // In the DOM before loading, so the first layout fits the panel's width.
     panel.body.replaceChildren(child.el);

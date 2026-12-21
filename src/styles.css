@@ -82,6 +82,31 @@ button:hover,
   text-decoration: none;
   font-size: 12px;
 }
+.nav {
+  display: flex;
+  gap: 4px;
+}
+.nav button {
+  padding: 3px 9px;
+}
+.find-form {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.find-form input {
+  width: 170px;
+}
+.find-count {
+  min-width: 44px;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.find-form button {
+  padding: 3px 7px;
+}
 .zoom {
   display: flex;
   align-items: center;
@@ -155,6 +180,21 @@ button:hover,
   inset: 0;
   z-index: 3;
   pointer-events: none;
+}
+.find-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.find-mark {
+  position: absolute;
+  border-radius: 2px;
+  background: rgb(255 200 0 / 0.35);
+}
+.find-mark.active {
+  background: rgb(255 140 0 / 0.55);
+  outline: 2px solid rgb(255 140 0);
 }
 .pdf-link {
   position: absolute;
