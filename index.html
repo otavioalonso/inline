@@ -23,10 +23,13 @@
         <button type="button" data-nav="back" title="Back (Alt+←)">‹</button>
         <button type="button" data-nav="forward" title="Forward (Alt+→)">›</button>
       </div>
-      <form class="open-form">
-        <input name="source" placeholder="arXiv id, PDF URL or search" autocomplete="off" spellcheck="false" />
-        <button type="submit">Open</button>
-        <label class="file-button">File…<input type="file" accept="application/pdf" hidden /></label>
+      <form class="open-form" role="search">
+        <input name="source" placeholder="Search, arXiv id or PDF URL" aria-label="Search, or open an arXiv id or PDF URL" autocomplete="off" spellcheck="false" />
+        <label class="file-button" title="Open a PDF file from this device"
+          ><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" role="img" aria-label="Open a PDF file"><path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4.2l2 2h8.8A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z" /></svg
+          ><input type="file" accept="application/pdf" hidden
+        /></label>
+        <button type="submit" class="open-go" title="Open or search (Enter)" aria-label="Open or search">→</button>
       </form>
       <span class="doc-name"></span>
       <form class="find-form">

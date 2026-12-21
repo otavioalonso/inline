@@ -176,8 +176,9 @@ under `syncs/`, apart from swipe's.
   in use are offered). The chips above the cards filter by tag (the address
   keeps it), and **BibTeX** fetches the shown papers' entries to download as
   a .bib or copy. Tags sync.
-- **Search.** The box above the cards (or free text in the toolbar's field)
-  searches INSPIRE: by author (`a Riess`, or `author: Riess`), by words
+- **Search.** The toolbar's one field takes an arXiv id or a PDF link to
+  open (the folder in it opens a PDF from your device), or words: those
+  search INSPIRE: by author (`a Riess`, or `author: Riess`), by words
   (`hubble tension cepheids`), by arXiv id, or in INSPIRE's own syntax
   (`t median statistics and a Ratra`). Most relevant first, 25 at a time as
   you scroll. Results are cards like the boxes': swipe or click to save or

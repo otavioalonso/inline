@@ -93,12 +93,43 @@ input::placeholder {
   color: var(--accent);
   margin-right: 4px;
 }
+/* One field: search, or open an arXiv id or a link; the PDF-file folder and
+   the go arrow sit inside it. */
 .open-form {
+  position: relative;
   display: flex;
-  gap: 6px;
+  align-items: center;
 }
-.open-form input {
-  width: 180px;
+.open-form input[name="source"] {
+  width: 260px;
+  padding-right: 60px;
+}
+.open-form .file-button,
+.open-form .open-go {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+}
+.open-form .file-button {
+  right: 30px;
+}
+.open-form .open-go {
+  right: 3px;
+  font-size: 14px;
+}
+.open-form .file-button:hover,
+.open-form .open-go:hover {
+  background: var(--chip-hover);
+  color: var(--text);
 }
 .doc-name {
   flex: 0 1 auto;
@@ -1059,6 +1090,20 @@ input::placeholder {
     width: auto;
     min-width: 0;
   }
+  /* Papers: the field (search) always there; nothing else hides behind ⋯. */
+  .listing-mode .open-form {
+    display: flex;
+    flex-basis: 100%;
+  }
+  .listing-mode .open-form input[name="source"] {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+    font-size: 16px;
+  }
+  .listing-mode .toolbar-more {
+    display: none;
+  }
   .toolbar-open .zoom {
     justify-content: center;
   }
@@ -1431,7 +1476,7 @@ input::placeholder {
     transform: translateY(calc(-100% - 24px));
   }
   .listing-bar {
-    margin-top: 60px;
+    margin-top: 104px; /* under the toolbar, with its search row */
     gap: 6px;
   }
   .listing-folder .label.long {
@@ -1826,30 +1871,3 @@ input::placeholder {
   font-size: 12px;
 }
 
-/* Search (INSPIRE), above the cards: by author, words or arXiv id. */
-.listing-search {
-  display: flex;
-  gap: 6px;
-  max-width: 520px;
-  margin: 0 auto 10px;
-}
-.listing-search input {
-  flex: 1;
-  min-width: 0;
-  padding: 6px 12px;
-  border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
-  border-radius: 999px;
-  background: var(--glass);
-  color: var(--text);
-  font: inherit;
-  font-size: 14px;
-}
-.listing-search input:focus {
-  outline: none;
-  border-color: var(--ink);
-}
-.listing-search button {
-  padding: 4px 14px;
-  font-size: 13px;
-  background: var(--glass);
-}

@@ -18,6 +18,7 @@ import { get as libraryGet, list as libraryList, move as libraryMove, onLibraryC
 const viewer = document.querySelector<HTMLElement>(".viewer")!;
 const form = document.querySelector<HTMLFormElement>(".open-form")!;
 const fileInput = form.querySelector<HTMLInputElement>("input[type=file]")!;
+const sourceInput = form.querySelector<HTMLInputElement>("input[name=source]")!;
 const docName = document.querySelector<HTMLElement>(".doc-name")!;
 const zoomLevel = document.querySelector<HTMLElement>(".zoom-level")!;
 const findForm = document.querySelector<HTMLFormElement>(".find-form")!;
@@ -59,6 +60,8 @@ function showListing(folder: View, query?: string) {
   clearFind();
   shownKey = location.search;
   document.body.classList.add("listing-mode");
+  // The toolbar's field is the search box: it shows the query searched.
+  sourceInput.value = folder === "search" ? (query ?? "") : "";
   listing = new ListingView(folder, {
     query,
     onOpen: (id) => openInput(id),

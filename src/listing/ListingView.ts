@@ -85,7 +85,6 @@ export class ListingView {
   private offInstall: () => void;
   private installChip = document.createElement("button");
   private syncChip = document.createElement("button");
-  private searchForm = document.createElement("form");
   /** Search: the library's folder of each paper found (none if not in it). */
   private inLibrary = new Map<string, Folder>();
   private searchTotal = 0;
@@ -103,7 +102,7 @@ export class ListingView {
     menu.title = "Contents, history and sync";
     menu.textContent = "☰";
     this.bar.append(menu, this.tabs);
-    this.head.append(this.searchBox(), this.status, this.tagBar);
+    this.head.append(this.status, this.tagBar);
     // Back to the top, once a screen or so down.
     this.toTop.type = "button";
     this.toTop.className = "to-top";
@@ -155,32 +154,6 @@ export class ListingView {
     return this.folder === "search" ? `search:${this.opts.query}` : this.folder;
   }
 
-  /** "Search INSPIRE": by author, words or arXiv id; the results are cards like the boxes'. */
-  private searchBox() {
-    const f = this.searchForm;
-    f.className = "listing-search";
-    f.setAttribute("role", "search");
-    const input = document.createElement("input");
-    input.type = "search";
-    input.name = "q";
-    input.placeholder = "Search: author, words, arXiv id";
-    input.title = "Searches INSPIRE: “a Riess”, “hubble tension cepheids”, “2112.04510”, or INSPIRE's own syntax (“t median statistics and a Ratra”)";
-    input.autocomplete = "off";
-    input.spellcheck = false;
-    input.value = this.folder === "search" ? (this.opts.query ?? "") : "";
-    input.addEventListener("keydown", (k) => k.stopPropagation());
-    const go = document.createElement("button");
-    go.type = "submit";
-    go.textContent = "Search";
-    f.append(input, go);
-    f.addEventListener("submit", (ev) => {
-      ev.preventDefault();
-      const q = input.value.trim();
-      if (q) this.opts.onSearch(q);
-    });
-    return f;
-  }
-
   /** Search: the next page of results (25), marked with where each is in the library. */
   private searchMore(): Promise<void> {
     this.searching ??= (async () => {
@@ -198,9 +171,7 @@ export class ListingView {
           if (entry) this.inLibrary.set(p.arxivId, entry.folder);
           if (!seen.has(p.arxivId)) this.entries.push(entry ? { ...entry, ...p, tags: entry.tags } : { ...p, folder: "inbox", added: 0, changed: 0 });
         });
-        this.setStatus(
-          total ? `${total.toLocaleString()} result${total > 1 ? "s" : ""} for “${q}” · most relevant first · swipe right to save, left to dismiss` : `Nothing on INSPIRE for “${q}”.`,
-        );
+        this.setStatus(total ? `${total.toLocaleString()} result${total > 1 ? "s" : ""} for “${q}”` : `Nothing on INSPIRE for “${q}”.`);
       } catch (err) {
         this.setStatus(`Could not search INSPIRE: ${err instanceof Error ? err.message : err}`);
         this.searchTotal = 0;
@@ -271,9 +242,10 @@ export class ListingView {
       const forYouEmpty = (await list("saved")).length || readingLog().length
         ? "Nothing new close to your papers today: the Inbox has everything."
         : "Save or read a few papers: For you then ranks new ones by what you like.";
+      // Only what needs saying: the counts are on the boxes, the gestures on the cards.
       this.setStatus(
         this.entries.length
-          ? `${added ? `${added} new · ` : ""}${this.folder === "foryou" ? "ranked by what you saved and read · " : ""}swipe right to save, left to dismiss`
+          ? ""
           : this.folder === "foryou"
             ? forYouEmpty
             : "The inbox is empty: new papers appear here each day.",
@@ -455,8 +427,9 @@ export class ListingView {
     const c = this.syncChip;
     c.type = "button";
     c.className = `listing-sync ${st.status}`;
-    c.textContent =
-      st.status === "synced" || st.status === "syncing" ? "☁ In sync" : st.status === "error" ? "☁ Sync problem" : st.status === "loading" ? "☁ …" : "☁ Sync devices";
+    // Working (or about to): nothing to say. Only an offer to set it up, or a problem.
+    c.hidden = st.status === "synced" || st.status === "syncing" || st.status === "loading";
+    c.textContent = st.status === "error" ? "☁ Sync problem" : "☁ Sync devices";
     c.title = st.status === "error" ? (st.message ?? "") : "Keep papers in step across your devices";
     c.onclick = () => window.dispatchEvent(new CustomEvent("inline:open-sync"));
   }
