@@ -104,12 +104,13 @@ free Spark plan: no Cloud Functions.
    npx firebase-tools deploy --only hosting,firestore:rules
    ```
 
-6. On one device, open the sidebar's **Sync** tab, paste the config and
-   click **Start syncing**. To add another device, scan the QR code it shows
+6. On one device, open the site's sidebar, **Sync** tab, and click **Start
+   syncing**. (On Firebase Hosting the site reads the project's config
+   itself, from `/__/firebase/init.json`; hosted elsewhere, paste it there.) To add another device, scan the QR code it shows
    with that device's camera, or open its link there (on a computer or in the
    extension: **Copy link**, then paste it under **Join**). To skip pasting
-   the config, bake it into the build:
-   `VITE_FIREBASE_CONFIG='{"apiKey":…}' npm run web`.
+   the config elsewhere, bake it into the build with a `.env.local` file in
+   the repository's root (not committed): `VITE_FIREBASE_CONFIG={"apiKey":…}`.
 
 No accounts or passwords: the first device makes a random sync key, and the
 QR code or link carries it, with the project's config, to the others. The

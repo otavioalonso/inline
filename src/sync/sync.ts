@@ -138,9 +138,29 @@ export function syncKey(): string | null {
   return localStorage.getItem(SYNC_KEY);
 }
 
+/**
+ * On Firebase Hosting, the project's web config is served at
+ * /__/firebase/init.json: a site hosted there configures itself.
+ */
+async function hostedConfig(): Promise<FirebaseConfig | null> {
+  if (!/^https?:$/.test(location.protocol)) return null;
+  try {
+    const res = await fetch("/__/firebase/init.json", { cache: "no-cache" });
+    if (!res.ok || !(res.headers.get("content-type") ?? "").includes("json")) return null;
+    const c = (await res.json()) as FirebaseConfig;
+    return c.apiKey && c.projectId ? { apiKey: c.apiKey, authDomain: c.authDomain, projectId: c.projectId, appId: c.appId } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Starts sync if a project is configured and this device has a key. */
 export async function initSync() {
-  const config = firebaseConfig();
+  let config = firebaseConfig();
+  if (!config) {
+    config = await hostedConfig();
+    if (config) localStorage.setItem(CONFIG_KEY, JSON.stringify(config));
+  }
   if (!config) return setState({ status: "unconfigured" });
   const key = syncKey();
   if (!key) return setState({ status: "unpaired" });
