@@ -9,7 +9,9 @@ import { textItems } from "../citations/text";
 import { backend, type PaperInfo } from "../backend";
 import { openPdf, type PdfSource } from "../pdf";
 import { computeCut } from "./cut";
-import { InlinePanel } from "./InlinePanel";
+import { InlinePanel, type PanelAction } from "./InlinePanel";
+import { citingContext, confident, contextTerms, passages, rank, terms, type Passage, type PassageMatch } from "../citations/passage";
+import type { Line } from "../citations/layout";
 import { cleanTex, metaLine } from "./paperCard";
 import { div, PageView, type PageHost, type PdfLink } from "./PageView";
 import { hideTooltip, showPreview, showTooltip } from "./tooltip";
@@ -150,6 +152,7 @@ export class DocumentView implements PageHost {
 
   constructor(private opts: DocumentViewOptions) {
     this.el.dataset.depth = String(opts.depth);
+    if (opts.depth === 0) this.pinchZoom();
     this.el.style.setProperty("--ink-open", INK_DARK);
     this.el.append(this.pagesEl);
   }
@@ -259,6 +262,55 @@ export class DocumentView implements PageHost {
     }
     this.ro.observe(this.el);
     this.opts.onScaleChange?.(this.scale);
+  }
+
+  /**
+   * Two-finger zoom on touch screens: the pages scale under the fingers as
+   * they move (a CSS transform, cheap), then render at the new scale with
+   * the point between the fingers kept in place.
+   */
+  private pinchZoom() {
+    let pinch: { d0: number; scale0: number; cx: number; cy: number; ratio: number } | undefined;
+    const spread = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+    this.el.addEventListener(
+      "touchstart",
+      (e) => {
+        if (e.touches.length !== 2) return;
+        const r = this.el.getBoundingClientRect();
+        const cx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left;
+        const cy = (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top;
+        pinch = { d0: spread(e.touches), scale0: this.scale, cx, cy, ratio: 1 };
+        this.pagesEl.style.transformOrigin = `${cx + this.el.scrollLeft}px ${cy + this.el.scrollTop}px`;
+      },
+      { passive: true },
+    );
+    this.el.addEventListener(
+      "touchmove",
+      (e) => {
+        if (!pinch || e.touches.length !== 2) return;
+        e.preventDefault();
+        const scale = Math.min(5, Math.max(0.25, (pinch.scale0 * spread(e.touches)) / pinch.d0));
+        pinch.ratio = scale / pinch.scale0;
+        this.pagesEl.style.transform = `scale(${pinch.ratio})`;
+      },
+      { passive: false },
+    );
+    const end = () => {
+      if (!pinch) return;
+      const { scale0, ratio, cx, cy } = pinch;
+      pinch = undefined;
+      // The content point under the fingers, to keep there.
+      const px = this.el.scrollLeft + cx;
+      const py = this.el.scrollTop + cy;
+      this.pagesEl.style.transform = "";
+      if (Math.abs(ratio - 1) < 0.02) return;
+      this.setScale(scale0 * ratio);
+      const k = this.scale / scale0;
+      this.el.scrollLeft = px * k - cx;
+      this.el.scrollTop = py * k - cy;
+    };
+    this.el.addEventListener("touchend", (e) => e.touches.length < 2 && end());
+    this.el.addEventListener("touchcancel", end);
   }
 
   get currentScale() {
@@ -498,6 +550,80 @@ export class DocumentView implements PageHost {
     if (this.open === open) update();
   }
 
+  /**
+   * Opens the cited paper at the passage the citation is about, when one
+   * matches the citing sentence clearly enough; "Match" steps through the
+   * runners-up and "Top" goes back to the start.
+   */
+  private async jumpToPassage(open: OpenPanel, child: DocumentView, entry: BibEntry | null, actions: PanelAction[]) {
+    if (!this.bib) return;
+    const context = citingContext(await this.bib.layout(open.page.index), open.link.rect);
+    // Citations "e.g." or in a group are to the work as a whole.
+    if (context.general) return;
+    // The reference's own words (authors, journal) say nothing of the passage.
+    const exclude = new Set(terms(entry?.text ?? "").keys());
+    const query = contextTerms(context, exclude);
+    if (query.size < 2) return;
+    const matches = await child.findPassages(query);
+    if (localStorage.getItem("inline:debug")) console.debug("passage", JSON.stringify({ context, query: [...query].slice(0, 25), matches: matches.map((m) => [m.passage.pageIndex + 1, m.score.toFixed(1), m.terms.slice(0, 6)]) }));
+    await open.opened;
+    // Not when the reader has moved on, or already scrolled the paper.
+    if (this.open !== open || !matches.length || child.el.scrollTop > 40) return;
+    let index = 0;
+    const show = () => {
+      child.showPassage(matches[index].passage);
+      open.panel.setActions([
+        {
+          label: matches.length > 1 ? `Match ${index + 1}/${matches.length} ›` : "Match",
+          title: `The passage the citation seems to refer to (shared: ${matches[index].terms.slice(0, 6).join(", ")})`,
+          onClick: () => {
+            index = (index + 1) % matches.length;
+            show();
+          },
+        },
+        {
+          label: "Top ↑",
+          title: "The start of the paper",
+          onClick: () => {
+            child.showPassage(null);
+            child.el.scrollTo({ top: 0, behavior: "smooth" });
+          },
+        },
+        ...actions,
+      ]);
+    };
+    show();
+  }
+
+  /** Passages of this document matching `query`, best first; empty when none stands out. */
+  async findPassages(query: Map<string, number>): Promise<PassageMatch[]> {
+    if (!this.bib || !this.doc) return [];
+    const bib = this.bib;
+    const refs = await bib.references();
+    const layouts = await Promise.all(this.pages.map((p) => bib.layout(p.index)));
+    // The reference list repeats titles and authors: leave it out.
+    const inRefs = (l: Line) => {
+      if (!refs) return false;
+      const s = refs.start;
+      const e = refs.end?.line;
+      const after = l.pageIndex > s.pageIndex || (l.pageIndex === s.pageIndex && l.order >= s.order);
+      const before = !e || l.pageIndex < e.pageIndex || (l.pageIndex === e.pageIndex && l.order < e.order);
+      return after && before;
+    };
+    return confident(rank(passages(layouts, inRefs), query));
+  }
+
+  /** Highlights a passage's lines and scrolls to it; null clears. */
+  showPassage(passage: Passage | null) {
+    for (const p of this.pages) if (p.index !== passage?.pageIndex) p.setMarks([]);
+    if (!passage) return;
+    const page = this.pages[passage.pageIndex];
+    if (!page) return;
+    page.setMarks(passage.lines.map((l) => [l.x0 - 2, l.y - l.size * 0.3, l.x1 + 2, l.y + l.size * 0.9]));
+    const top = page.el.offsetTop + page.offsetOf(passage.lines[0].y + passage.lines[0].size);
+    this.el.scrollTo({ top: top - this.el.clientHeight * 0.3, behavior: "smooth" });
+  }
+
   /** A panel onto this same document, at a figure, equation or section. */
   private async fillInternal(open: OpenPanel, dest: string | unknown[], linkText: string) {
     const { panel } = open;
@@ -620,7 +746,7 @@ export class DocumentView implements PageHost {
 
     panel.setStatus(`arXiv:${arxivId}`, "ok");
     const openMain = this.opts.onOpenArxiv;
-    panel.setActions([
+    const actions: PanelAction[] = [
       ...(openMain ? [{ label: "Open ↗", title: "Open as the main document (Back returns here)", onClick: () => openMain(arxivId) }] : []),
       {
         label: "BibTeX",
@@ -639,7 +765,8 @@ export class DocumentView implements PageHost {
       },
       { label: "abs ↗", href: `https://arxiv.org/abs/${arxivId}` },
       ...(bibcode ? [{ label: "ADS ↗", href: adsUrl(bibcode) }] : []),
-    ]);
+    ];
+    panel.setActions(actions);
     const child = this.childView(open);
     open.child = child;
     // In the DOM before loading, so the first layout fits the panel's width.
@@ -660,6 +787,7 @@ export class DocumentView implements PageHost {
       if (!alive()) return;
       panel.setStatus(`arXiv:${arxivId}`, "ok");
       this.opts.onPaperOpened?.(arxivId);
+      void this.jumpToPassage(open, child, entry, actions);
     } catch (err) {
       if (!alive()) return;
       panel.setProgress(null);

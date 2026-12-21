@@ -10,6 +10,8 @@
 //                                     … via INSPIRE-HEP, then the NASA ADS link gateway
 //   GET /api/paper?arxiv=<id>         title, authors, abstract, year, citations
 //   GET /api/bibtex?arxiv=<id>        BibTeX (text)
+//   GET /api/listing?cat=&start=&max= newest submissions in an arXiv category
+//   GET /api/papers?ids=a,b           listing records of given papers
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -85,6 +87,18 @@ export function createApi(root: string) {
       const resolve = /^\/api\/resolve\/(title|doi|journal)$/.exec(url.pathname);
       if (resolve) return json(res, await lookup.resolve(resolve[1], Object.fromEntries(url.searchParams)));
       if (url.pathname === "/api/paper") return json(res, await lookup.paperInfo(arxivParam(url)));
+      if (url.pathname === "/api/papers") {
+        const ids = (url.searchParams.get("ids") ?? "").split(",").filter(Boolean).slice(0, 50);
+        for (const id of ids) if (!ARXIV_ID.test(id)) throw new BadRequest(`not an arXiv id: ${id}`);
+        return json(res, await lookup.papers(ids));
+      }
+      if (url.pathname === "/api/listing") {
+        const cat = url.searchParams.get("cat") ?? "";
+        if (!/^[a-z-]+(\.[A-Za-z-]+)?$/.test(cat)) throw new BadRequest(`not an arXiv category: ${cat}`);
+        const start = Math.max(0, Number(url.searchParams.get("start")) || 0);
+        const max = Math.min(200, Math.max(1, Number(url.searchParams.get("max")) || 100));
+        return json(res, await lookup.listing(cat, start, max));
+      }
       if (url.pathname === "/api/bibtex") {
         res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
         res.end(await lookup.bibtex(arxivParam(url)));

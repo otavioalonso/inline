@@ -109,6 +109,21 @@ input::placeholder {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.doc-name {
+  display: flex;
+  align-items: center;
+}
+.doc-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.doc-name > * {
+  flex: none;
+}
+.doc-name > .doc-title {
+  flex: 0 1 auto;
+}
 .doc-name a {
   margin-left: 6px;
   color: var(--accent);
@@ -691,4 +706,437 @@ input::placeholder {
   margin-top: 2px;
   color: var(--muted);
   font-size: 11.5px;
+}
+
+/* Listing: new papers to triage ------------------------------------------------ */
+
+.listing-mode .find-form,
+.listing-mode .zoom {
+  display: none;
+}
+.save-toggle {
+  margin-left: 6px;
+  padding: 2px 10px;
+  font-size: 12px;
+  color: var(--accent);
+}
+.save-toggle.saved {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.brand {
+  cursor: pointer;
+}
+.listing {
+  height: 100%;
+  overflow: auto;
+  outline: none;
+  padding: 88px 16px 80px;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(70 55 30 / 0.28) transparent;
+}
+.listing-head,
+.listing-cards,
+.listing-more {
+  max-width: 760px;
+  margin: 0 auto;
+}
+.listing-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.listing-folders {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--glass-line);
+  border-radius: 999px;
+  background: var(--glass);
+  backdrop-filter: blur(14px);
+  box-shadow: 0 10px 30px -14px var(--shadow);
+}
+.listing-folder {
+  background: transparent;
+  color: var(--muted);
+  padding: 6px 16px;
+}
+.listing-folder .count {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.listing-folder.active {
+  background: var(--text);
+  color: #fffdf8;
+}
+.listing-folder.active[data-folder="saved"] {
+  background: var(--ink);
+}
+.listing-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.listing-cats,
+.listing-refresh {
+  padding: 2px 10px;
+  font-size: 12px;
+  background: var(--glass);
+}
+.listing-cards {
+  display: flex;
+  flex-direction: column;
+}
+.card-wrap {
+  position: relative;
+  margin-bottom: 14px;
+  transition: height 0.2s ease, margin 0.2s ease;
+}
+.card-wrap.leaving {
+  margin-bottom: 0;
+  overflow: hidden;
+}
+.card-hint {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  padding: 0 28px;
+  border-radius: 16px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #fffdf8;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.card-hint.right {
+  justify-content: flex-start;
+}
+.card-hint.left {
+  justify-content: flex-end;
+}
+.card-hint.to-saved {
+  background: var(--ink);
+}
+.card-hint.to-dismissed {
+  background: #8b8173;
+}
+.card-hint.to-inbox {
+  background: var(--accent);
+}
+.card-wrap.dragging[data-side="left"] .card-hint.left,
+.card-wrap.dragging[data-side="right"] .card-hint.right {
+  opacity: 0.55;
+}
+.card-wrap.armed[data-side="left"] .card-hint.left,
+.card-wrap.armed[data-side="right"] .card-hint.right {
+  opacity: 1;
+}
+.card {
+  position: relative;
+  padding: 18px 22px 14px;
+  border-radius: 16px;
+  background: #fffdf9;
+  box-shadow: 0 16px 40px -22px var(--shadow), 0 1px 3px rgb(0 0 0 / 0.07);
+  outline: none;
+  touch-action: pan-y;
+  user-select: text;
+  transition: transform 0.18s ease, box-shadow 0.15s;
+}
+.card-wrap.dragging .card {
+  transition: none;
+  user-select: none;
+  cursor: grabbing;
+}
+.card:focus-visible,
+.card:focus {
+  box-shadow: 0 16px 40px -22px var(--shadow), 0 0 0 2px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+.card-meta {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.card-seen {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 12%, transparent);
+  color: var(--ink);
+  font-size: 11px;
+}
+.card-title {
+  margin: 6px 0 4px;
+  font-family: var(--serif);
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text);
+}
+.card-authors {
+  color: #6f665a;
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+.card-abstract {
+  margin-top: 10px;
+  font-family: var(--serif);
+  font-size: 15.5px;
+  line-height: 1.5;
+  color: #3a352d;
+  cursor: pointer;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+  overflow: hidden;
+}
+.card.expanded .card-abstract {
+  display: block;
+}
+.card-note {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.card-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.card-actions button {
+  font-size: 12.5px;
+  padding: 4px 12px;
+}
+.card-actions .card-read {
+  background: var(--text);
+  color: #fffdf8;
+}
+.card-actions .card-move.to-saved {
+  color: var(--ink);
+}
+.card-actions a {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-decoration: none;
+}
+.listing-more {
+  height: 40px;
+}
+.listing-toast {
+  position: fixed;
+  z-index: 60;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  max-width: min(560px, calc(100% - 32px));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 8px 8px 18px;
+  border-radius: 999px;
+  background: rgb(45 42 36 / 0.92);
+  color: #fffdf8;
+  font-size: 13px;
+  box-shadow: 0 14px 40px -12px var(--shadow);
+}
+.listing-toast[hidden] {
+  display: none;
+}
+.listing-toast span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.listing-toast button {
+  flex: none;
+  background: rgb(255 255 255 / 0.15);
+  color: #fffdf8;
+}
+
+/* Phones and narrow windows ------------------------------------------------------ */
+
+.toolbar-more {
+  display: none;
+}
+@media (max-width: 720px) {
+  body {
+    -webkit-text-size-adjust: 100%;
+    touch-action: manipulation;
+  }
+  .toolbar {
+    left: 8px;
+    right: 8px;
+    top: max(8px, env(safe-area-inset-top));
+    transform: none;
+    width: auto;
+    max-width: none;
+    height: auto;
+    min-height: 48px;
+    flex-wrap: wrap;
+    gap: 6px;
+    row-gap: 8px;
+    padding: 6px 6px 6px 10px;
+    border-radius: 26px;
+  }
+  .sidebar-toggle {
+    margin-left: 0;
+    width: 32px;
+    height: 32px;
+  }
+  .brand {
+    font-size: 19px;
+    margin-right: 0;
+  }
+  .nav button {
+    padding: 4px 9px;
+  }
+  .doc-name {
+    flex: 1 1 0;
+    font-size: 12px;
+  }
+  .doc-name a {
+    display: none;
+  }
+  .toolbar-more {
+    display: block;
+    flex: none;
+    width: 34px;
+    height: 32px;
+    padding: 0;
+    font-size: 16px;
+  }
+  .open-form,
+  .find-form,
+  .zoom {
+    display: none;
+  }
+  /* First row: ☰, brand, ‹ ›, the paper, ⋯; the rest on rows of their own. */
+  .open-form,
+  .find-form,
+  .zoom {
+    order: 2;
+  }
+  .toolbar-open .open-form,
+  .toolbar-open .find-form,
+  .toolbar-open:not(.listing-mode) .zoom {
+    display: flex;
+    flex-basis: 100%;
+  }
+  .toolbar-open .open-form input,
+  .toolbar-open .find-form input {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+  .toolbar-open .zoom {
+    justify-content: center;
+  }
+  .access-banner {
+    top: 64px;
+    left: 8px;
+    right: 8px;
+    transform: none;
+    border-radius: 18px;
+  }
+
+  /* Reader: pages to the edges, a pinch away from any size. */
+  .doc-scroll {
+    touch-action: pan-x pan-y;
+  }
+  .doc-pages {
+    padding: 70px 4px 32px;
+    gap: 12px;
+  }
+  .load-status {
+    top: 84px;
+    max-width: calc(100% - 24px);
+  }
+
+  /* Panels: reference on one row, the buttons scrolling on the next. */
+  .inline-header {
+    flex-wrap: wrap;
+    row-gap: 4px;
+    padding: 7px 6px 6px 10px;
+    gap: 8px;
+  }
+  .inline-header::after {
+    content: "";
+    order: 2;
+    flex-basis: 100%;
+  }
+  .inline-title {
+    font-size: 13.5px;
+  }
+  .inline-close {
+    order: 1;
+  }
+  .inline-stepper,
+  .inline-status,
+  .inline-actions {
+    order: 3;
+  }
+  .inline-actions {
+    flex: 1;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .inline-actions::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* The sidebar: a drawer over the page. */
+  .sidebar {
+    top: max(64px, calc(env(safe-area-inset-top) + 58px));
+    left: 8px;
+    bottom: 8px;
+    width: min(330px, calc(100% - 40px));
+    z-index: 55;
+    background: var(--glass-strong);
+    box-shadow: 0 24px 70px -10px rgb(45 42 36 / 0.45);
+  }
+  .sidebar-open .viewer {
+    margin-left: 0;
+  }
+
+  /* Listing: cards to the edges. */
+  .listing {
+    padding: 68px 8px 90px;
+  }
+  .listing-head {
+    margin-bottom: 12px;
+  }
+  .listing-folder {
+    padding: 6px 12px;
+  }
+  .card {
+    padding: 14px 16px 12px;
+    border-radius: 14px;
+  }
+  .card-title {
+    font-size: 18.5px;
+  }
+  .card-abstract {
+    font-size: 15px;
+    -webkit-line-clamp: 5;
+    line-clamp: 5;
+  }
+  .card-actions button {
+    padding: 6px 13px;
+  }
+  .listing-toast {
+    bottom: max(14px, env(safe-area-inset-bottom));
+  }
 }

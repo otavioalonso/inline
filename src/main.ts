@@ -8,6 +8,8 @@ import { topoBackground } from "./viewer/topo";
 import { fetchPdf, formatBytes } from "./viewer/pdfStore";
 import { logPaper } from "./viewer/readingLog";
 import { Sidebar } from "./viewer/Sidebar";
+import { ListingView } from "./listing/ListingView";
+import { get as libraryGet, move as libraryMove, put as libraryPut, type Folder } from "./listing/library";
 
 const viewer = document.querySelector<HTMLElement>(".viewer")!;
 const form = document.querySelector<HTMLFormElement>(".open-form")!;
@@ -43,8 +45,66 @@ function onViewScroll() {
   scrollTimer = window.setTimeout(savePosition, 250);
 }
 
+let listing: ListingView | undefined;
+
+/** The home view: arXiv papers to triage, in a folder. */
+function showListing(folder: Folder) {
+  view?.destroy();
+  view = undefined;
+  listing?.destroy();
+  clearFind();
+  shownKey = location.search;
+  document.body.classList.add("listing-mode");
+  listing = new ListingView(folder, {
+    onOpen: (id) => openInput(id),
+    onFolder: (f) => {
+      history.pushState(null, "", `?list=${f}`);
+      showListing(f);
+    },
+  });
+  viewer.replaceChildren(listing.el);
+  listing.el.focus({ preventScroll: true });
+  sidebar.setView(undefined);
+  docName.replaceChildren("Papers");
+  document.title = "Papers · inline";
+  void drawBackdrop("inline:papers", null);
+}
+
+/** "☆ Save" for the paper being read: into the saved folder of the listing. */
+function saveToggle(arxivId: string) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "save-toggle";
+  const render = (saved: boolean) => {
+    b.textContent = saved ? "★ Saved" : "☆ Save";
+    b.title = saved ? "In your saved papers (click to move it back to the inbox)" : "Save to your papers";
+    b.classList.toggle("saved", saved);
+  };
+  void libraryGet(arxivId).then((e) => render(e?.folder === "saved"));
+  b.addEventListener("click", async () => {
+    const entry = await libraryGet(arxivId);
+    if (entry?.folder === "saved") {
+      await libraryMove(arxivId, "inbox");
+      render(false);
+      return;
+    }
+    if (entry) await libraryMove(arxivId, "saved");
+    else {
+      b.textContent = "Saving…";
+      const [paper] = await backend.papers([arxivId]).catch(() => []);
+      if (!paper) return void (b.textContent = "Save failed");
+      await libraryPut(paper, "saved");
+    }
+    render(true);
+  });
+  return b;
+}
+
 async function show(source: PdfSource, name: string, arxivId?: string, position?: Position) {
   view?.destroy();
+  listing?.destroy();
+  listing = undefined;
+  document.body.classList.remove("listing-mode");
   clearFind();
   shownKey = location.search;
   const label = arxivId ? `arXiv:${arxivId}` : name;
@@ -59,10 +119,13 @@ async function show(source: PdfSource, name: string, arxivId?: string, position?
   view.el.addEventListener("scroll", onViewScroll, { passive: true });
   viewer.replaceChildren(view.el);
   sidebar.setView(view);
-  docName.replaceChildren(name);
+  const title = document.createElement("span");
+  title.className = "doc-title";
+  title.textContent = name;
+  docName.replaceChildren(title);
   if (arxivId) {
     // The original pages; "?inline=0" keeps the extension from redirecting.
-    docName.append(" ", link("abs ↗", `https://arxiv.org/abs/${arxivId}`), " ", link("PDF ↗", `https://arxiv.org/pdf/${arxivId}?inline=0`));
+    docName.append(" ", link("abs ↗", `https://arxiv.org/abs/${arxivId}`), " ", link("PDF ↗", `https://arxiv.org/pdf/${arxivId}?inline=0`), " ", saveToggle(arxivId));
   }
   document.title = `${name} · inline`;
   try {
@@ -97,9 +160,9 @@ async function show(source: PdfSource, name: string, arxivId?: string, position?
 }
 
 /** Opens an arXiv id, an arXiv URL or any PDF URL typed by the user. */
-async function drawBackdrop(seed: string, shown: DocumentView) {
+async function drawBackdrop(seed: string, shown: DocumentView | null) {
   const url = await topoBackground(seed);
-  if (view === shown) document.body.style.setProperty("--topo", `url(${url})`);
+  if (view === (shown ?? undefined)) document.body.style.setProperty("--topo", `url(${url})`);
 }
 
 function openInput(value: string, push = true, position?: Position) {
@@ -127,13 +190,16 @@ function openFromLocation(position?: Position) {
   const params = new URLSearchParams(location.search);
   const arxiv = params.get("arxiv");
   const url = params.get("url");
+  const folder = params.get("list");
   if (arxiv) openInput(arxiv, false, position);
   else if (url) openInput(url, false, position);
-  else void show({ url: `${import.meta.env.BASE_URL}samples/demo.pdf` }, "demo.pdf", undefined, position);
+  else if (params.has("demo")) void show({ url: `${import.meta.env.BASE_URL}samples/demo.pdf` }, "demo.pdf", undefined, position);
+  // Home: the papers to triage.
+  else showListing(folder === "saved" || folder === "dismissed" ? folder : "inbox");
 }
 
 async function openFile(file: File) {
-  history.pushState(null, "", location.pathname);
+  history.pushState(null, "", `?file=${encodeURIComponent(file.name)}`);
   await show({ data: new Uint8Array(await file.arrayBuffer()) }, file.name);
 }
 
@@ -152,6 +218,23 @@ document.querySelector(".nav")!.addEventListener("click", (e) => {
   const nav = (e.target as HTMLElement).closest<HTMLElement>("[data-nav]")?.dataset.nav;
   if (nav === "back") history.back();
   else if (nav === "forward") history.forward();
+});
+
+// On phones the toolbar keeps the essentials; "⋯" shows the rest.
+const more = document.querySelector<HTMLButtonElement>(".toolbar-more")!;
+more.addEventListener("click", () => {
+  const open = document.body.classList.toggle("toolbar-open");
+  more.setAttribute("aria-expanded", String(open));
+  if (open) form.querySelector("input")!.focus();
+});
+for (const f of [form, findForm]) f.addEventListener("submit", () => document.body.classList.remove("toolbar-open"));
+
+// The brand leads home, to the papers.
+document.querySelector(".brand")!.addEventListener("click", () => {
+  if (listing && location.search.startsWith("?list=inbox")) return;
+  savePosition();
+  history.pushState(null, "", "?list=inbox");
+  showListing("inbox");
 });
 
 // --- Sidebar: contents and history ------------------------------------------------

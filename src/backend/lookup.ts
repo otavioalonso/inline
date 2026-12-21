@@ -21,6 +21,21 @@ export interface LookupResult {
   bibcode?: string;
 }
 
+/** A paper as an arXiv listing gives it. */
+export interface ListedPaper {
+  arxivId: string;
+  title: string;
+  authors: string[];
+  abstract: string;
+  /** ISO dates: first version, latest version. */
+  published: string;
+  updated: string;
+  primary: string;
+  categories: string[];
+  comment: string | null;
+  journal: string | null;
+}
+
 export interface PaperInfo {
   arxivId: string;
   title: string | null;
@@ -276,7 +291,25 @@ export function createLookup(env: LookupEnv) {
     throw new LookupError(`unknown lookup: ${kind}`);
   }
 
-  return { resolve, paperInfo, bibtex };
+  /**
+   * The newest submissions in an arXiv category (cross-lists included),
+   * newest first. Not cached: listings change daily.
+   */
+  async function listing(category: string, start = 0, max = 100): Promise<ListedPaper[]> {
+    const xml = await arxivQuery(
+      `search_query=cat:${encodeURIComponent(category)}&sortBy=submittedDate&sortOrder=descending&start=${start}&max_results=${max}`,
+    );
+    return parseAtom(xml);
+  }
+
+  /** Listing records of given papers (for saving one, or syncing). */
+  async function papers(ids: string[]): Promise<ListedPaper[]> {
+    if (!ids.length) return [];
+    const xml = await arxivQuery(`id_list=${ids.map(encodeURIComponent).join(",")}&max_results=${ids.length}`);
+    return parseAtom(xml);
+  }
+
+  return { resolve, paperInfo, bibtex, listing, papers };
 }
 
 export type Lookup = ReturnType<typeof createLookup>;
@@ -306,4 +339,38 @@ export function titleMatch(cited: string, found: string) {
   let common = 0;
   for (const t of ta) if (tb.has(t)) common++;
   return (2 * common) / (ta.size + tb.size || 1);
+}
+
+/** Entries of an arXiv API (Atom) answer. */
+export function parseAtom(xml: string): ListedPaper[] {
+  const out: ListedPaper[] = [];
+  for (const entry of xml.split("<entry>").slice(1)) {
+    const tag = (name: string) => {
+      const m = new RegExp(`<${name}[^>]*>([\\s\\S]*?)</${name}>`).exec(entry);
+      return m ? decodeXml(m[1].replace(/\s+/g, " ").trim()) : null;
+    };
+    const id = /<id>https?:\/\/arxiv\.org\/abs\/([^<]+?)(?:v\d+)?<\/id>/.exec(entry)?.[1];
+    if (!id) continue;
+    out.push({
+      arxivId: id,
+      title: tag("title") ?? "",
+      authors: [...entry.matchAll(/<author>\s*<name>([^<]+)<\/name>/g)].map((m) => decodeXml(m[1].trim())),
+      abstract: tag("summary") ?? "",
+      published: tag("published") ?? "",
+      updated: tag("updated") ?? "",
+      primary: /<arxiv:primary_category[^>]*term="([^"]+)"/.exec(entry)?.[1] ?? "",
+      categories: [...entry.matchAll(/<category[^>]*term="([^"]+)"/g)].map((m) => m[1]),
+      comment: tag("arxiv:comment"),
+      journal: tag("arxiv:journal_ref"),
+    });
+  }
+  return out;
+}
+
+function decodeXml(s: string) {
+  return s.replace(/&(lt|gt|amp|quot|apos|#\d+|#x[\da-f]+);/gi, (m, e: string) => {
+    const named: Record<string, string> = { lt: "<", gt: ">", amp: "&", quot: '"', apos: "'" };
+    if (e[0] !== "#") return named[e.toLowerCase()] ?? m;
+    return String.fromCodePoint(e[1] === "x" || e[1] === "X" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10));
+  });
 }

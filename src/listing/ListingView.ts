@@ -1,0 +1,392 @@
+// The home view: new arXiv papers as cards, to triage the way swipe does
+// it. Swipe (or drag) a card right to save it, left to dismiss it; on a
+// keyboard, j/k to move, s/d to save/dismiss, o to open, u to undo. Opening
+// a card reads the paper in the inline reader.
+import { prefetchPdf } from "../viewer/pdfStore";
+import { div } from "../viewer/PageView";
+import { readingLog } from "../viewer/readingLog";
+import { categories, counts, list, move, onLibraryChange, refresh, setCategories, type Entry, type Folder } from "./library";
+import { setTex } from "./tex";
+
+export interface ListingOptions {
+  /** Opens a paper in the reader. */
+  onOpen(arxivId: string): void;
+  /** Shows another folder (the URL follows). */
+  onFolder(folder: Folder): void;
+}
+
+const PAGE = 25;
+const FOLDERS: { folder: Folder; label: string; title: string }[] = [
+  { folder: "dismissed", label: "Dismissed", title: "Papers swiped left" },
+  { folder: "inbox", label: "Inbox", title: "New papers" },
+  { folder: "saved", label: "Saved", title: "Papers swiped right" },
+];
+/** Where swiping a card sends it, from each folder: [left, right]. */
+const TARGETS: Record<Folder, [Folder, Folder]> = {
+  inbox: ["dismissed", "saved"],
+  saved: ["dismissed", "inbox"],
+  dismissed: ["inbox", "saved"],
+};
+const VERB: Record<Folder, string> = { saved: "Save", dismissed: "Dismiss", inbox: "To inbox" };
+const DONE: Record<Folder, string> = { saved: "Saved", dismissed: "Dismissed", inbox: "Back in the inbox" };
+
+/** Scroll positions per folder, kept while the page lives (Back from a paper). */
+const scrollMemory = new Map<Folder, number>();
+
+export class ListingView {
+  readonly el = div("listing");
+  private head = div("listing-head");
+  private tabs = div("listing-folders");
+  private status = div("listing-status");
+  private cards = div("listing-cards");
+  private more = div("listing-more");
+  private toast = div("listing-toast");
+  private entries: Entry[] = [];
+  private shown = 0;
+  private focused = -1;
+  private undo?: { arxivId: string; from: Folder };
+  private toastTimer?: number;
+  private io = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && this.renderMore(), { rootMargin: "600px" });
+  private offChange: () => void;
+  private destroyed = false;
+  private opened = new Set(readingLog().map((e) => e.arxivId));
+
+  constructor(
+    private folder: Folder,
+    private opts: ListingOptions,
+  ) {
+    this.el.tabIndex = -1;
+    this.head.append(this.tabs, this.status);
+    this.el.append(this.head, this.cards, this.more, this.toast);
+    this.toast.hidden = true;
+    this.io.observe(this.more);
+    this.el.addEventListener("scroll", () => scrollMemory.set(this.folder, this.el.scrollTop), { passive: true });
+    this.offChange = onLibraryChange(() => void this.renderTabs());
+    document.addEventListener("keydown", this.onKey);
+    void this.load();
+  }
+
+  destroy() {
+    this.destroyed = true;
+    this.io.disconnect();
+    this.offChange();
+    document.removeEventListener("keydown", this.onKey);
+    clearTimeout(this.toastTimer);
+  }
+
+  private async load() {
+    await this.renderTabs();
+    this.entries = await list(this.folder);
+    if (this.destroyed) return;
+    this.cards.replaceChildren();
+    this.shown = 0;
+    this.renderMore();
+    this.el.scrollTop = scrollMemory.get(this.folder) ?? 0;
+    if (this.folder === "inbox") void this.checkArxiv(false);
+    else this.setStatus(this.entries.length ? "" : this.folder === "saved" ? "Swipe a paper right to save it." : "Nothing dismissed.");
+  }
+
+  /** Fetches new papers; shows them at the top of the inbox. */
+  private async checkArxiv(force: boolean) {
+    this.setStatus(`Checking arXiv (${categories().join(", ")})…`);
+    try {
+      const added = await refresh(force);
+      if (this.destroyed) return;
+      if (added && !this.shown) {
+        // Nothing shown yet: page through the new ones like any folder.
+        this.entries = await list("inbox");
+        this.renderMore();
+      } else if (added) {
+        // New papers go above what the reader is looking at.
+        const known = new Set(this.entries.map((e) => e.arxivId));
+        const fresh = (await list("inbox")).filter((e) => !known.has(e.arxivId));
+        this.entries = [...fresh, ...this.entries];
+        for (const e of fresh.reverse()) this.cards.prepend(this.card(e));
+        this.shown += fresh.length;
+      }
+      this.setStatus(
+        this.entries.length
+          ? `${added ? `${added} new · ` : ""}swipe right to save, left to dismiss`
+          : "The inbox is empty: new papers appear here each day.",
+      );
+    } catch (err) {
+      this.setStatus(`Could not reach arXiv: ${err instanceof Error ? err.message : err}`);
+    }
+  }
+
+  private setStatus(text: string) {
+    const cats = document.createElement("button");
+    cats.type = "button";
+    cats.className = "listing-cats";
+    cats.textContent = categories().join(" · ");
+    cats.title = "arXiv categories to follow";
+    cats.addEventListener("click", () => {
+      const answer = prompt("arXiv categories to follow, separated by spaces:", categories().join(" "));
+      if (answer === null) return;
+      const list = answer.split(/[\s,]+/).filter((c) => /^[a-z-]+(\.[A-Za-z-]+)?$/.test(c));
+      if (list.length) {
+        setCategories(list);
+        void this.checkArxiv(true);
+      }
+    });
+    const reload = document.createElement("button");
+    reload.type = "button";
+    reload.className = "listing-refresh";
+    reload.textContent = "↻";
+    reload.title = "Check arXiv now (r)";
+    reload.addEventListener("click", () => void this.checkArxiv(true));
+    const msg = document.createElement("span");
+    msg.textContent = text;
+    this.status.replaceChildren(...(this.folder === "inbox" ? [cats, reload] : []), msg);
+  }
+
+  private async renderTabs() {
+    const n = await counts();
+    if (this.destroyed) return;
+    this.tabs.replaceChildren(
+      ...FOLDERS.map(({ folder, label, title }) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = `listing-folder${folder === this.folder ? " active" : ""}`;
+        b.title = title;
+        b.dataset.folder = folder;
+        b.innerHTML = `<span class="label"></span> <span class="count"></span>`;
+        b.querySelector(".label")!.textContent = folder === "dismissed" ? `← ${label}` : folder === "saved" ? `${label} →` : label;
+        b.querySelector(".count")!.textContent = String(n[folder]);
+        b.addEventListener("click", () => folder !== this.folder && this.opts.onFolder(folder));
+        return b;
+      }),
+    );
+  }
+
+  private renderMore() {
+    if (this.shown >= this.entries.length) return void (this.more.hidden = true);
+    this.more.hidden = false;
+    const next = this.entries.slice(this.shown, this.shown + PAGE);
+    this.cards.append(...next.map((e) => this.card(e)));
+    this.shown += next.length;
+  }
+
+  // --- Cards ----------------------------------------------------------------------
+
+  private card(e: Entry): HTMLElement {
+    const wrap = div("card-wrap");
+    wrap.dataset.id = e.arxivId;
+    const [left, right] = TARGETS[this.folder];
+    const hintLeft = div(`card-hint left to-${left}`);
+    hintLeft.textContent = VERB[left];
+    const hintRight = div(`card-hint right to-${right}`);
+    hintRight.textContent = VERB[right];
+    const card = document.createElement("article");
+    card.className = "card";
+    card.tabIndex = 0;
+
+    const meta = div("card-meta");
+    const date = new Date(e.published);
+    const cross = e.categories.filter((c) => c !== e.primary && /^[a-z-]+(\.[A-Za-z-]+)?$/.test(c));
+    meta.textContent = [
+      `arXiv:${e.arxivId}`,
+      e.primary + (cross.length ? ` +${cross.length}` : ""),
+      isNaN(+date) ? "" : date.toLocaleDateString(undefined, { day: "numeric", month: "short" }),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    if (this.opened.has(e.arxivId)) {
+      const seen = document.createElement("span");
+      seen.className = "card-seen";
+      seen.textContent = "opened";
+      meta.append(seen);
+    }
+    const title = document.createElement("h2");
+    title.className = "card-title";
+    setTex(title, e.title);
+    const authors = div("card-authors");
+    const shownAuthors = e.authors.slice(0, 8).join(", ");
+    authors.textContent = e.authors.length > 8 ? `${shownAuthors} + ${e.authors.length - 8} more` : shownAuthors;
+    const abstract = div("card-abstract");
+    setTex(abstract, e.abstract);
+    abstract.addEventListener("click", () => {
+      card.classList.toggle("expanded");
+      prefetchPdf(e.arxivId);
+    });
+    const parts: HTMLElement[] = [meta, title, authors, abstract];
+    if (e.comment || e.journal) {
+      const note = div("card-note");
+      note.textContent = [e.journal, e.comment].filter(Boolean).join(" · ");
+      parts.push(note);
+    }
+
+    const actions = div("card-actions");
+    const btn = (label: string, cls: string, title: string, fn: () => void) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = cls;
+      b.textContent = label;
+      b.title = title;
+      b.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        fn();
+      });
+      return b;
+    };
+    const abs = document.createElement("a");
+    abs.href = `https://arxiv.org/abs/${e.arxivId}`;
+    abs.target = "_blank";
+    abs.rel = "noopener";
+    abs.textContent = "abs ↗";
+    actions.append(
+      btn("Read", "card-read", "Read it here, citations inline (o)", () => this.opts.onOpen(e.arxivId)),
+      btn(`← ${VERB[left]}`, `card-move to-${left}`, `${VERB[left]} (d or ←)`, () => void this.send(wrap, e, left, -1)),
+      btn(`${VERB[right]} →`, `card-move to-${right}`, `${VERB[right]} (s or →)`, () => void this.send(wrap, e, right, 1)),
+      abs,
+    );
+    parts.push(actions);
+    card.append(...parts);
+    card.addEventListener("focus", () => (this.focused = this.indexOf(wrap)));
+    card.addEventListener("dblclick", () => this.opts.onOpen(e.arxivId));
+    this.swipeable(wrap, card, e, left, right);
+    wrap.append(hintLeft, hintRight, card);
+    return wrap;
+  }
+
+  /** Dragging a card sideways (finger or mouse): past a third of its width, it goes. */
+  private swipeable(wrap: HTMLElement, card: HTMLElement, e: Entry, left: Folder, right: Folder) {
+    let start: { x: number; y: number; id: number } | null = null;
+    let dragging = false;
+    let dx = 0;
+    card.addEventListener("pointerdown", (ev) => {
+      if ((ev.target as HTMLElement).closest("button, a") || ev.button !== 0) return;
+      start = { x: ev.clientX, y: ev.clientY, id: ev.pointerId };
+      dragging = false;
+      dx = 0;
+    });
+    card.addEventListener("pointermove", (ev) => {
+      if (!start || ev.pointerId !== start.id) return;
+      const mx = ev.clientX - start.x;
+      const my = ev.clientY - start.y;
+      if (!dragging) {
+        // Mostly sideways: a swipe; mostly up or down: the page scrolls.
+        if (Math.abs(mx) < 10 || Math.abs(mx) < Math.abs(my) * 1.4) {
+          if (Math.abs(my) > 12) start = null;
+          return;
+        }
+        dragging = true;
+        card.setPointerCapture(ev.pointerId);
+        wrap.classList.add("dragging");
+      }
+      dx = mx;
+      card.style.transform = `translateX(${dx}px) rotate(${dx / 60}deg)`;
+      wrap.dataset.side = dx < 0 ? "left" : "right";
+      wrap.classList.toggle("armed", Math.abs(dx) > card.offsetWidth * 0.3);
+    });
+    const end = () => {
+      if (!start) return;
+      start = null;
+      if (!dragging) return;
+      wrap.classList.remove("dragging", "armed");
+      if (Math.abs(dx) > card.offsetWidth * 0.3) void this.send(wrap, e, dx < 0 ? left : right, dx < 0 ? -1 : 1);
+      else card.style.transform = "";
+      // A drag is not a click on what is under the pointer.
+      card.addEventListener("click", (c) => c.stopPropagation(), { capture: true, once: true });
+    };
+    card.addEventListener("pointerup", end);
+    card.addEventListener("pointercancel", () => {
+      start = null;
+      wrap.classList.remove("dragging", "armed");
+      card.style.transform = "";
+    });
+  }
+
+  /** Flies a card out to one side, moves its paper, and closes the gap. */
+  private async send(wrap: HTMLElement, e: Entry, to: Folder, side: -1 | 1) {
+    const card = wrap.querySelector<HTMLElement>(".card")!;
+    const focusNext = wrap.contains(document.activeElement);
+    const index = this.indexOf(wrap);
+    wrap.classList.add("leaving");
+    card.style.transform = `translateX(${side * (card.offsetWidth + 80)}px) rotate(${side * 8}deg)`;
+    wrap.style.height = `${wrap.offsetHeight}px`;
+    await new Promise((r) => setTimeout(r, 180));
+    wrap.style.height = "0px";
+    const from = await move(e.arxivId, to);
+    this.entries = this.entries.filter((x) => x.arxivId !== e.arxivId);
+    this.shown--;
+    setTimeout(() => {
+      wrap.remove();
+      if (focusNext) this.focus(Math.min(index, this.cardEls().length - 1));
+      if (this.shown < PAGE) this.renderMore();
+    }, 200);
+    if (from) this.showToast(`${DONE[to]}: ${e.title.replace(/\$/g, "")}`, { arxivId: e.arxivId, from });
+  }
+
+  private showToast(text: string, undo: { arxivId: string; from: Folder }) {
+    this.undo = undo;
+    const msg = document.createElement("span");
+    msg.textContent = text;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = "Undo";
+    b.addEventListener("click", () => void this.undoLast());
+    this.toast.replaceChildren(msg, b);
+    this.toast.hidden = false;
+    clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => (this.toast.hidden = true), 6000);
+  }
+
+  private async undoLast() {
+    const u = this.undo;
+    if (!u) return;
+    this.undo = undefined;
+    this.toast.hidden = true;
+    await move(u.arxivId, u.from);
+    if (u.from === this.folder) {
+      this.entries = await list(this.folder);
+      this.cards.replaceChildren();
+      this.shown = 0;
+      this.renderMore();
+      const i = this.entries.findIndex((x) => x.arxivId === u.arxivId);
+      if (i >= 0) this.focus(i);
+    }
+  }
+
+  // --- Keyboard -------------------------------------------------------------------------
+
+  private cardEls() {
+    return [...this.cards.querySelectorAll<HTMLElement>(".card-wrap:not(.leaving)")];
+  }
+
+  private indexOf(wrap: HTMLElement) {
+    return this.cardEls().indexOf(wrap);
+  }
+
+  private focus(i: number) {
+    const els = this.cardEls();
+    if (!els.length) return;
+    this.focused = Math.max(0, Math.min(i, els.length - 1));
+    const card = els[this.focused].querySelector<HTMLElement>(".card")!;
+    card.focus({ preventScroll: true });
+    card.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    // Likely next: fetch it, so Read opens at once.
+    const id = els[this.focused].dataset.id!;
+    setTimeout(() => document.activeElement === card && prefetchPdf(id), 800);
+  }
+
+  private onKey = (ev: KeyboardEvent) => {
+    const t = ev.target as HTMLElement;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey || t.closest("input, textarea, [contenteditable]")) return;
+    const els = this.cardEls();
+    const current = els[this.focused];
+    const entry = current && this.entries.find((x) => x.arxivId === current.dataset.id);
+    const [left, right] = TARGETS[this.folder];
+    const key = ev.key;
+    if (key === "j" || (key === "ArrowDown" && t.closest(".card"))) this.focus(this.focused + 1);
+    else if (key === "k" || (key === "ArrowUp" && t.closest(".card"))) this.focus(this.focused - 1);
+    else if ((key === "s" || (key === "ArrowRight" && t.closest(".card"))) && entry) void this.send(current, entry, right, 1);
+    else if ((key === "d" || (key === "ArrowLeft" && t.closest(".card"))) && entry) void this.send(current, entry, left, -1);
+    else if ((key === "o" || (key === "Enter" && t.closest(".card"))) && entry) this.opts.onOpen(entry.arxivId);
+    else if (key === " " && t.closest(".card") && current) current.querySelector(".card")!.classList.toggle("expanded");
+    else if (key === "u") void this.undoLast();
+    else if (key === "r" && this.folder === "inbox") void this.checkArxiv(true);
+    else return;
+    ev.preventDefault();
+  };
+}

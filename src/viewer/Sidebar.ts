@@ -53,8 +53,19 @@ export class Sidebar {
     this.el.append(head, this.body);
     onReadingLogChange(() => this.tab === "history" && this.isOpen && this.render());
 
+    // On narrow screens the sidebar is a drawer over the page: a tap
+    // outside it, or on one of its entries, closes it.
+    document.addEventListener("pointerdown", (e) => {
+      const t = e.target as HTMLElement;
+      if (this.isOpen && narrow() && !this.el.contains(t) && !t.closest(".sidebar-toggle")) this.setOpen(false, this.tab);
+    });
+    this.body.addEventListener("click", (e) => {
+      if (narrow() && (e.target as HTMLElement).closest("a")) setTimeout(() => this.setOpen(false, this.tab), 150);
+    });
+
     const saved = localStorage.getItem(STATE_KEY);
-    this.setOpen(saved === "contents" || saved === "history", saved === "history" ? "history" : "contents");
+    // Open again as left, except on a phone, where it would cover the page.
+    this.setOpen(!narrow() && (saved === "contents" || saved === "history"), saved === "history" ? "history" : "contents");
   }
 
   get isOpen() {
@@ -80,10 +91,10 @@ export class Sidebar {
   }
 
   /** The main document changed: its contents replace the old ones. */
-  setView(view: DocumentView) {
+  setView(view: DocumentView | undefined) {
     this.view?.el.removeEventListener("scroll", this.onScroll);
     this.view = view;
-    view.el.addEventListener("scroll", this.onScroll, { passive: true });
+    view?.el.addEventListener("scroll", this.onScroll, { passive: true });
     if (this.isOpen && this.tab === "contents") this.render();
   }
 
@@ -102,7 +113,8 @@ export class Sidebar {
     const view = this.view;
     const outline = ((await view?.doc?.getOutline().catch(() => null)) ?? null) as OutlineItem[] | null;
     if (view !== this.view || this.tab !== "contents") return;
-    if (!view?.doc) return void this.body.replaceChildren(note("Loading…"));
+    if (!view) return void this.body.replaceChildren(note("Open a paper to see its contents here."));
+    if (!view.doc) return void this.body.replaceChildren(note("Loading…"));
     if (!outline?.length) return void this.body.replaceChildren(note("This PDF has no table of contents."));
     const marks: { el: HTMLElement; top: number }[] = [];
     const list = (items: OutlineItem[], depth: number): HTMLElement => {
@@ -195,6 +207,8 @@ export class Sidebar {
     return li;
   }
 }
+
+const narrow = () => matchMedia("(max-width: 720px)").matches;
 
 function note(text: string) {
   const p = document.createElement("p");

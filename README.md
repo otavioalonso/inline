@@ -61,14 +61,30 @@ npm install
 npm run dev
 ```
 
-Open the printed URL. The demo paper loads by default. You can also:
+Open the printed URL: it opens on the paper listing. You can also:
 
 - type an arXiv id (`1706.03762`, `hep-th/9711200`) or a PDF URL into the toolbar
 - open a local file, or drop one onto the page
-- link to `?arxiv=<id>` or `?url=<pdf-url>`
+- link to `?arxiv=<id>` or `?url=<pdf-url>`, or `?demo` for the demo paper
+- on a phone on the same network: `npm run dev -- --host`, then open the
+  printed network address
 
 ### Using it
 
+- **Papers** (the home view, or click *inline*). New submissions in your
+  arXiv categories (astro-ph.CO unless you change it) as cards, to triage
+  the way [swipe](https://github.com/otavioalonso/swipe) does: swipe or drag
+  a card right to save it, left to dismiss it; on a keyboard <kbd>j</kbd> /
+  <kbd>k</kbd> to move, <kbd>s</kbd> / <kbd>d</kbd> to save or dismiss,
+  <kbd>o</kbd> to open, <kbd>u</kbd> to undo, <kbd>r</kbd> to check arXiv.
+  **Read** opens the paper here, citations inline; **☆ Save** in the toolbar
+  saves the paper you are reading. Your papers stay in this browser (sync
+  between devices is not built yet; the store keeps a timestamp per move, so
+  it can merge with another device's when it is).
+- **Where the citation points.** When the sentence citing a paper matches a
+  passage of it clearly (a quoted number, a phrase), the panel opens there,
+  highlighted; **Match 1/3 ›** steps through the other likely places and
+  **Top ↑** goes to the start. Citations "e.g." or in a group open at the start.
 - **Citations.** Click one to open the cited paper under the line. Panel
   actions: **Open ↗** makes it the main document (Back returns to the citing
   paper, at the same place), **BibTeX** copies its BibTeX (INSPIRE's when
@@ -87,7 +103,7 @@ Open the printed URL. The demo paper loads by default. You can also:
 - **Back and forward** (toolbar ‹ ›, or the browser's) return to the exact
   place, also after "Open ↗" and "Go to ↓", and after reloading.
 - <kbd>Esc</kbd> closes the innermost panel, <kbd>+</kbd> / <kbd>−</kbd> zoom,
-  <kbd>0</kbd> fits the width. The grip at a panel's bottom edge resizes it.
+  <kbd>0</kbd> fits the width; on a touch screen, pinch. The grip at a panel's bottom edge resizes it.
 - A reference published but not on arXiv links to its NASA ADS page.
 
 ## How it works

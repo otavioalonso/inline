@@ -2,14 +2,18 @@
 // the browser extension (built with `--mode extension`): the lookup core runs
 // in the page, which the extension's host permissions let call arXiv, INSPIRE
 // and ADS directly; results are cached in localStorage.
-import { createLookup, type LookupResult, type PaperInfo } from "./lookup";
+import { createLookup, type ListedPaper, type LookupResult, type PaperInfo } from "./lookup";
 
-export type { LookupResult, PaperInfo };
+export type { ListedPaper, LookupResult, PaperInfo };
 
 export interface Backend {
   resolve(kind: "title" | "doi" | "journal", params: Record<string, string>): Promise<LookupResult>;
   paperInfo(arxivId: string): Promise<PaperInfo>;
   bibtex(arxivId: string): Promise<string>;
+  /** The newest submissions in an arXiv category, newest first. */
+  listing(category: string, start?: number, max?: number): Promise<ListedPaper[]>;
+  /** Listing records of given papers. */
+  papers(ids: string[]): Promise<ListedPaper[]>;
   pdfUrl(arxivId: string): string;
 }
 
@@ -29,6 +33,8 @@ function serverBackend(): Backend {
     resolve: async (kind, params) => (await get(`resolve/${kind}`, params)).json(),
     paperInfo: async (arxivId) => (await get("paper", { arxiv: arxivId })).json(),
     bibtex: async (arxivId) => (await get("bibtex", { arxiv: arxivId })).text(),
+    listing: async (cat, start = 0, max = 100) => (await get("listing", { cat, start: String(start), max: String(max) })).json(),
+    papers: async (ids) => (ids.length ? (await get("papers", { ids: ids.join(",") })).json() : []),
     pdfUrl: (arxivId) => `${base}api/arxiv/${arxivId}.pdf`,
   };
 }
@@ -66,6 +72,8 @@ function directBackend(): Backend {
   return {
     resolve: (kind, params) => lookup.resolve(kind, params),
     paperInfo: (arxivId) => lookup.paperInfo(arxivId),
+    listing: (cat, start, max) => lookup.listing(cat, start, max),
+    papers: (ids) => lookup.papers(ids),
     bibtex: (arxivId) => lookup.bibtex(arxivId),
     pdfUrl: (arxivId) => (isFixture(arxivId) ? `${base}fixtures/${arxivId}.pdf` : `https://arxiv.org/pdf/${arxivId}`),
   };
