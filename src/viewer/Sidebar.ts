@@ -5,6 +5,7 @@ import type { DocumentView } from "./DocumentView";
 import { div } from "./PageView";
 import { clearReadingLog, onReadingLogChange, readingLog, type ReadEntry } from "./readingLog";
 import * as sync from "../sync/sync";
+import { renderSVG } from "uqr";
 
 type Tab = "contents" | "history" | "sync";
 
@@ -127,7 +128,7 @@ export class Sidebar {
     else this.renderSync();
   }
 
-  /** Sign-in and status of sync between devices, or how to set it up. */
+  /** Sync between devices: pairing by QR code or link, and its status. */
   private renderSync() {
     const st = sync.syncState();
     const box = div("sync");
@@ -137,64 +138,60 @@ export class Sidebar {
       el.textContent = text;
       return el;
     };
+    const msg = p("", "sync-msg");
+    /** "Paste a sync link" (computers cannot scan the QR code). */
+    const joinForm = () => {
+      const form = document.createElement("form");
+      form.className = "sync-join";
+      const input = document.createElement("input");
+      input.placeholder = "Paste a sync link from your other device";
+      input.autocomplete = "off";
+      const go = document.createElement("button");
+      go.type = "submit";
+      go.textContent = "Join";
+      form.append(input, go);
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        if (!sync.pairFromLink(input.value)) msg.textContent = "That is not a sync link: copy it from the Sync tab of a device that syncs.";
+      });
+      return form;
+    };
     if (st.status === "unconfigured") {
       box.append(
-        p("Sync keeps your saved and dismissed papers, history and categories the same on all your devices. It needs a Firebase project (free); see the README for the five-minute setup."),
-        p("Paste the project's web config (from the Firebase console):"),
+        p("Sync keeps your saved and dismissed papers, history and categories the same on all your devices, without accounts or passwords: scan a QR code to add a device."),
+        p("Already syncing on another device? Scan its QR code, or paste its link:"),
+        joinForm(),
+        msg,
+        p("To start, Inline needs a Firebase project (free; see the README). Paste its web config:"),
       );
       const area = document.createElement("textarea");
       area.className = "sync-config";
-      area.rows = 7;
+      area.rows = 6;
       area.placeholder = '{ "apiKey": "…", "authDomain": "….firebaseapp.com", "projectId": "…", "appId": "…" }';
-      const msg = p("", "sync-msg");
       const save = button("Use this project", "Store the config in this browser", () => {
         const config = sync.parseConfig(area.value);
         if (!config?.apiKey || !config.projectId) return void (msg.textContent = "That does not look like a Firebase web config.");
         sync.setFirebaseConfig(config);
       });
-      box.append(area, save, msg);
+      box.append(area, save);
       return void this.body.replaceChildren(box);
     }
     if (st.status === "loading") return void this.body.replaceChildren(note("Connecting…"));
-    if (st.status === "signed-out") {
-      const form = document.createElement("form");
-      form.className = "sync-form";
-      form.innerHTML = `<input name="email" type="email" autocomplete="username" placeholder="Email" required>
-        <input name="password" type="password" autocomplete="current-password" placeholder="Password" required minlength="6">`;
-      const msg = p("", "sync-msg");
-      const go = (create: boolean) => async () => {
-        if (!form.reportValidity()) return;
-        const data = new FormData(form);
-        msg.textContent = create ? "Creating your account…" : "Signing in…";
-        try {
-          await sync.signIn(String(data.get("email")), String(data.get("password")), create);
-        } catch (err) {
-          msg.textContent = sync.errorText(err);
-        }
-      };
-      form.addEventListener("submit", (e) => {
-        e.preventDefault();
-        void go(false)();
-      });
-      const row = div("sync-buttons");
-      const signIn = button("Sign in", "", go(false));
-      signIn.classList.add("primary");
-      row.append(
-        signIn,
-        button("Create account", "A new account with this email and password", go(true)),
-        button("Forgot password", "Send a reset link to this email", async () => {
-          const email = String(new FormData(form).get("email") ?? "");
-          if (!email) return void (msg.textContent = "Type your email first.");
-          try {
-            await sync.resetPassword(email);
-            msg.textContent = "A reset link is on its way.";
-          } catch (err) {
-            msg.textContent = sync.errorText(err);
-          }
-        }),
+    if (st.status === "unpaired") {
+      const start = button("Start syncing", "Make a sync key for your devices, starting with this one", () => void sync.startSyncing());
+      start.classList.add("primary");
+      box.append(
+        p("No account needed: this device makes a sync key, and your other devices join by scanning its QR code."),
+        start,
+        p("Or join devices that already sync:"),
+        joinForm(),
+        msg,
       );
-      form.append(row);
-      box.append(p("Sign in on each device with the same account to keep them in step."), form, msg);
+      const other = button("Use another Firebase project", "Forget this project's config in this browser", () => {
+        if (confirm("Forget this Firebase project in this browser?")) sync.setFirebaseConfig(null);
+      });
+      other.classList.add("quiet");
+      box.append(other);
       return void this.body.replaceChildren(box);
     }
     const status = p(
@@ -205,14 +202,39 @@ export class Sidebar {
           : `In sync${st.lastSync ? ` · ${new Date(st.lastSync).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}`,
       `sync-status ${st.status}`,
     );
-    const row = div("sync-buttons");
-    row.append(button("Sync now", "Upload and check for changes now", () => sync.syncNow()), button("Sign out", "Stop syncing on this device", () => void sync.signOut()));
-    box.append(p(`Signed in as ${st.email ?? "?"}.`), status, row, p("Saved and dismissed papers, the history and your categories follow you to every device signed in to this account."));
-    const forget = button("Use another Firebase project", "Forget this project's config in this browser", () => {
-      if (confirm("Forget this Firebase project in this browser?")) sync.setFirebaseConfig(null);
+    box.append(status);
+    const link = sync.pairingLink();
+    if (link) {
+      box.append(p("Add a device: scan this with its camera, or open the link on a computer (Join, in its Sync tab)."));
+      const qr = div("sync-qr");
+      // Made here from the link, not taken from anywhere: safe as markup.
+      qr.innerHTML = renderSVG(link, { border: 2 });
+      qr.title = "Pairing link as a QR code";
+      box.append(qr);
+      const row = div("sync-buttons");
+      const copy = button("Copy link", "Copy the pairing link", async () => {
+        try {
+          await navigator.clipboard.writeText(link);
+          copy.textContent = "Copied ✓";
+        } catch {
+          prompt("Copy this link:", link);
+        }
+        setTimeout(() => (copy.textContent = "Copy link"), 1800);
+      });
+      // Recovery: the link is the only key, so keep a copy somewhere safe.
+      const mail = button("Email it to me", "Open your mail app with the link, to keep a copy", () => {
+        const body = `Open this link on a device to sync your Inline papers with it:\n\n${link}\n\nKeep it private: it is the key to your synced papers.`;
+        location.href = `mailto:?subject=${encodeURIComponent("Inline sync link")}&body=${encodeURIComponent(body)}`;
+      });
+      row.append(copy, mail, button("Sync now", "Upload and check for changes now", () => sync.syncNow()));
+      box.append(row);
+    }
+    box.append(p("Anyone with this code or link can see and change your synced papers: share it only with your own devices. Keep a copy (email it to yourself, or a password manager): should you lose every device, it is how you get your papers back."));
+    const stop = button("Stop syncing on this device", "Forget the sync key here; other devices keep syncing", () => {
+      if (confirm("Stop syncing on this device? Your papers stay here, and on your other devices.")) sync.stopSyncing();
     });
-    forget.classList.add("quiet");
-    box.append(forget);
+    stop.classList.add("quiet");
+    box.append(stop);
     this.body.replaceChildren(box);
   }
 

@@ -81,7 +81,8 @@ free Spark plan: no Cloud Functions.
 
 1. In the [Firebase console](https://console.firebase.google.com), create a
    project (or use an existing one, such as swipe's: see below).
-2. **Authentication → Sign-in method**: enable *Email/Password*.
+2. **Authentication → Sign-in method**: enable *Anonymous* (devices sign
+   in without accounts; see pairing below).
 3. **Firestore Database → Create database** (production mode).
 4. **Project settings → Your apps → Web app**: register one and copy its
    `firebaseConfig`.
@@ -99,23 +100,31 @@ free Spark plan: no Cloud Functions.
    npx firebase-tools deploy --only hosting,firestore:rules
    ```
 
-6. Open `https://<project>.web.app` on your phone and computer (and the
-   extension), open the sidebar's **Sync** tab, paste the config, and sign
-   in with the same email and password everywhere. To skip pasting, bake the
-   config into the build: `VITE_FIREBASE_CONFIG='{"apiKey":…}' npm run web`.
+6. On one device, open the sidebar's **Sync** tab, paste the config and
+   click **Start syncing**. To add another device, scan the QR code it shows
+   with that device's camera, or open its link there (on a computer or in the
+   extension: **Copy link**, then paste it under **Join**). To skip pasting
+   the config, bake it into the build:
+   `VITE_FIREBASE_CONFIG='{"apiKey":…}' npm run web`.
 
-Synced, under `users/<uid>/` in Firestore: each paper's folder (Inbox, Saved,
+No accounts or passwords: the first device makes a random sync key, and the
+QR code or link carries it, with the project's config, to the others. The
+link is the key, so share it only with your own devices, and keep a copy
+(**Email it to me**): if you lose every device, it brings your papers back.
+
+Synced, under `syncs/<key>/` in Firestore: each paper's folder (Inbox, Saved,
 Dismissed) with its record, the papers you opened, and your arXiv
 categories. Each device fetches new papers itself when you open the listing;
 a move made on one device wins over the other's inbox, and the latest move
 wins between devices.
 
-**Sharing swipe's project** (react-papers): its hosting site serves swipe and
-its rules already let each user reach `users/<uid>/…`, so deploy neither
-over them. Create a second site, `npx firebase-tools hosting:sites:create
-inline-<you>`, add `"site": "inline-<you>"` to the `hosting` block of
-`firebase/firebase.json`, and deploy with `--only hosting`. Inline keeps its
-data in its own `inline-*` collections, apart from swipe's folders.
+**Sharing swipe's project** (react-papers): its hosting site serves swipe, so
+create a second site, `npx firebase-tools hosting:sites:create inline-<you>`,
+add `"site": "inline-<you>"` to the `hosting` block of
+`firebase/firebase.json`, and deploy with `--only hosting`. Do not deploy
+`firestore.rules` over swipe's: add its `match /syncs/{key}/…` block to
+swipe's rules instead, and enable Anonymous sign-in. Inline's data stays
+under `syncs/`, apart from swipe's.
 
 ### Using it
 

@@ -1231,8 +1231,7 @@ input::placeholder {
   margin: 8px 4px;
   line-height: 1.45;
 }
-.sync-config,
-.sync-form input {
+.sync-config {
   display: block;
   width: 100%;
   margin: 6px 0;
@@ -1246,10 +1245,33 @@ input::placeholder {
   border: 1px solid var(--glass-line);
   background: rgb(255 255 255 / 0.6);
 }
-.sync-form input {
-  font-family: inherit;
-  font-size: 14px;
-  padding: 8px 12px;
+.sync-join {
+  display: flex;
+  gap: 6px;
+  margin: 6px 0;
+}
+.sync-join input {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  padding: 7px 12px;
+}
+.sync > button.primary {
+  margin: 6px 0 4px;
+}
+.sync-qr {
+  width: 220px;
+  max-width: 100%;
+  margin: 10px auto 6px;
+  padding: 8px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--glass-line);
+}
+.sync-qr svg {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 .sync-buttons {
   display: flex;

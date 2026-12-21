@@ -8,7 +8,7 @@ import { topoBackground } from "./viewer/topo";
 import { fetchPdf, formatBytes } from "./viewer/pdfStore";
 import { logPaper } from "./viewer/readingLog";
 import { Sidebar } from "./viewer/Sidebar";
-import { initSync } from "./sync/sync";
+import { initSync, pairFromLink } from "./sync/sync";
 import { ListingView } from "./listing/ListingView";
 import { get as libraryGet, move as libraryMove, put as libraryPut, type Folder } from "./listing/library";
 
@@ -243,8 +243,13 @@ document.querySelector(".brand")!.addEventListener("click", () => {
 const sidebar = new Sidebar({ onOpenArxiv: (id) => openInput(id), onBeforeJump: beforeJump });
 document.body.append(sidebar.el);
 window.addEventListener("inline:open-sync", () => sidebar.open("sync"));
-// Sync between devices, when a Firebase project is set up (loads Firebase only then).
-void initSync();
+// Opened from a pairing QR code or link ("#pair=…"): join that sync, and
+// drop the key from the address bar. Otherwise sync as set up, if it is.
+if (location.hash.startsWith("#pair=")) {
+  const joined = pairFromLink(location.hash);
+  history.replaceState(history.state, "", location.pathname + location.search);
+  if (joined) sidebar.open("sync");
+} else void initSync();
 document.querySelector(".sidebar-toggle")!.addEventListener("click", () => sidebar.toggle());
 
 // --- Extension access -----------------------------------------------------------

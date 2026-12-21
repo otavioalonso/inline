@@ -1,11 +1,14 @@
 rules_version = '2';
-// Each signed-in user reads and writes only their own documents.
-// (If you share a project with swipe, its rules already include this match;
-// keep swipe's rules file rather than deploying this one over it.)
+// Synced data lives under syncs/{key}, where the key is a long random
+// string only the reader's devices know (it travels in the pairing QR code
+// or link). Signed-in devices (anonymously) may reach a key's documents,
+// never list the keys themselves.
+// (If you share a project with swipe, add this match to swipe's rules
+// rather than deploying this file over them.)
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /users/{userId}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+    match /syncs/{key}/{document=**} {
+      allow read, write: if request.auth != null && key.size() >= 20;
     }
   }
 }

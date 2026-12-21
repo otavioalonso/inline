@@ -1,16 +1,21 @@
-// Sync between devices through Firebase (Firestore and email sign-in),
-// straight from the page: no server code. Off until a Firebase project is
-// configured (at build time, or pasted into the Sync tab), and the Firebase
-// SDK is only loaded then.
+// Sync between devices through Firebase (Firestore), straight from the
+// page: no server code, and no accounts. The first device makes a random
+// sync key; others join by scanning a QR code (or opening a link) holding
+// that key and the Firebase project's config. Each device signs in
+// anonymously, which Firestore's rules require, and the data lives under
+// the key: whoever has the link has the library, as with a password.
 //
-// Data, all under users/{uid}/:
-//   inline-library/{id}   a paper's folder, when it was moved, and its record
-//   inline-history/{id}   when the reader opened it, from where, how often
-//   inline-settings/main  followed arXiv categories
+// Off until a Firebase project is configured (at build time, or pasted into
+// the Sync tab, or brought by a pairing link); the SDK is only loaded then.
+//
+// Data, all under syncs/{key}/:
+//   library/{id}    a paper's folder, when it was moved, and its record
+//   history/{id}    when the reader opened it, from where, how often
+//   settings/main   followed arXiv categories
 // Each device uploads what changed locally and listens for what changed
 // elsewhere since it last looked; the latest change wins.
 import type { FirebaseApp } from "firebase/app";
-import type { Auth, User } from "firebase/auth";
+import type { Auth } from "firebase/auth";
 import type { Firestore, Unsubscribe } from "firebase/firestore";
 import * as library from "../listing/library";
 import { categories, categoriesChangedAt, setCategories, type Entry } from "../listing/library";
@@ -23,18 +28,20 @@ export interface FirebaseConfig {
   appId?: string;
   /** For testing against the Firebase emulators: their addresses. */
   emulators?: { auth: string; firestore: string };
+  /** Where Inline is hosted, for pairing links made in the extension. */
+  site?: string;
 }
 
-export type SyncStatus = "unconfigured" | "loading" | "signed-out" | "syncing" | "synced" | "error";
+export type SyncStatus = "unconfigured" | "unpaired" | "loading" | "syncing" | "synced" | "error";
 
 export interface SyncState {
   status: SyncStatus;
-  email?: string;
   lastSync?: number;
   message?: string;
 }
 
 const CONFIG_KEY = "inline:firebase-config";
+const SYNC_KEY = "inline:sync-key";
 const listeners = new Set<(s: SyncState) => void>();
 let state: SyncState = { status: "unconfigured" };
 
@@ -122,44 +129,104 @@ function load(config: FirebaseConfig): Promise<Sdk> {
   return sdk;
 }
 
-/** Starts sync if a project is configured: signs back in and listens. */
+/** This device's sync key, if it syncs. */
+export function syncKey(): string | null {
+  return localStorage.getItem(SYNC_KEY);
+}
+
+/** Starts sync if a project is configured and this device has a key. */
 export async function initSync() {
   const config = firebaseConfig();
   if (!config) return setState({ status: "unconfigured" });
+  const key = syncKey();
+  if (!key) return setState({ status: "unpaired" });
   setState({ status: "loading" });
   try {
-    const { auth, authMod } = await load(config);
-    authMod.onAuthStateChanged(auth, (user) => {
-      detach();
-      if (user) void attach(user);
-      else setState({ status: "signed-out", email: undefined });
-    });
+    const s = await load(config);
+    if (!s.auth.currentUser) await s.authMod.signInAnonymously(s.auth);
+    detach();
+    await attach(key, s);
   } catch (err) {
     setState({ status: "error", message: errorText(err) });
   }
 }
 
-export async function signIn(email: string, password: string, create = false) {
-  const { auth, authMod } = await load(firebaseConfig()!);
-  if (create) await authMod.createUserWithEmailAndPassword(auth, email, password);
-  else await authMod.signInWithEmailAndPassword(auth, email, password);
+/** Starts syncing on this device with a new key (the first device). */
+export async function startSyncing() {
+  const bytes = crypto.getRandomValues(new Uint8Array(18));
+  localStorage.setItem(SYNC_KEY, base64url(bytes));
+  await initSync();
 }
 
-export async function resetPassword(email: string) {
-  const { auth, authMod } = await load(firebaseConfig()!);
-  await authMod.sendPasswordResetEmail(auth, email);
+/** Stops syncing here: forgets the key (the data stays for other devices). */
+export function stopSyncing() {
+  detach();
+  localStorage.removeItem(SYNC_KEY);
+  setState({ status: firebaseConfig() ? "unpaired" : "unconfigured", lastSync: undefined, message: undefined });
 }
 
-export async function signOut() {
-  const { auth, authMod } = await load(firebaseConfig()!);
-  await authMod.signOut(auth);
+/**
+ * The link another device opens to join: this page's address (or, from
+ * the extension, the project's web site) with "#pair=" and the key and
+ * config, encoded. As a QR code, a phone's camera opens it.
+ */
+export function pairingLink(): string | null {
+  const config = firebaseConfig();
+  const key = syncKey();
+  if (!config || !key) return null;
+  const here = /^https?:$/.test(location.protocol) ? location.origin + location.pathname : null;
+  return `${config.site ?? here ?? `https://${config.projectId}.web.app/`}#pair=${encodePairing(key, config)}`;
+}
+
+/** The "#pair=" payload: key and config, as base64url JSON. */
+export function encodePairing(key: string, config: FirebaseConfig): string {
+  return base64url(new TextEncoder().encode(JSON.stringify({ k: key, c: config })));
+}
+
+/** Key and config from text holding "#pair=…"; null if it holds none. */
+export function decodePairing(text: string): { key: string; config: FirebaseConfig } | null {
+  const m = /#pair=([\w-]+)/.exec(text.trim());
+  if (!m) return null;
+  try {
+    const { k, c } = JSON.parse(new TextDecoder().decode(fromBase64url(m[1]))) as { k: string; c: FirebaseConfig };
+    return k && k.length >= 20 && c?.apiKey && c.projectId ? { key: k, config: c } : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Joins the sync a pairing link (or its "#pair=…" part) holds. Returns
+ * false when the text holds none.
+ */
+export function pairFromLink(text: string): boolean {
+  const pairing = decodePairing(text);
+  if (!pairing) return false;
+  const same = firebaseConfig()?.projectId === pairing.config.projectId;
+  localStorage.setItem(CONFIG_KEY, JSON.stringify(pairing.config));
+  localStorage.setItem(SYNC_KEY, pairing.key);
+  // Another project: start afresh; the same: just listen under the key.
+  if (!same && sdk) location.reload();
+  else void initSync();
+  return true;
+}
+
+function base64url(bytes: Uint8Array): string {
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64url(text: string): Uint8Array {
+  const bin = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
 }
 
 // --- The sync itself ----------------------------------------------------------------
 
 let stops: Unsubscribe[] = [];
 let pushTimer: number | undefined;
-let current: { uid: string; s: Sdk } | undefined;
+let current: { key: string; s: Sdk } | undefined;
 
 function detach() {
   for (const stop of stops) stop();
@@ -176,13 +243,12 @@ const setSince = (uid: string, what: string, t: number) => {
 /** Firestore document ids cannot hold "/" (old-style ids: astro-ph/0410680). */
 const docId = (arxivId: string) => arxivId.replace(/\//g, "|");
 
-async function attach(user: User) {
-  const s = await load(firebaseConfig()!);
-  current = { uid: user.uid, s };
-  setState({ status: "syncing", email: user.email ?? undefined, message: undefined });
+async function attach(key: string, s: Sdk) {
+  current = { key, s };
+  setState({ status: "syncing", message: undefined });
   const { fs, db } = s;
-  const uid = user.uid;
-  // First time on this device for this account: upload everything moved here.
+  const uid = key; // the watermarks below are per sync key
+  // First time on this device for this key: upload everything moved here.
   const firstKey = sinceKey(uid, "first");
   if (!localStorage.getItem(firstKey)) {
     await library.markMovedDirty();
@@ -190,7 +256,7 @@ async function attach(user: User) {
   }
 
   const fail = (err: unknown) => setState({ status: "error", message: errorText(err) });
-  const libCol = fs.collection(db, "users", uid, "inline-library");
+  const libCol = fs.collection(db, "syncs", key, "library");
   stops.push(
     fs.onSnapshot(
       fs.query(libCol, fs.where("changed", ">", since(uid, "library"))),
@@ -205,7 +271,7 @@ async function attach(user: User) {
       fail,
     ),
   );
-  const logCol = fs.collection(db, "users", uid, "inline-history");
+  const logCol = fs.collection(db, "syncs", key, "history");
   stops.push(
     fs.onSnapshot(
       fs.query(logCol, fs.where("at", ">", since(uid, "history"))),
@@ -219,7 +285,7 @@ async function attach(user: User) {
       fail,
     ),
   );
-  const settings = fs.doc(db, "users", uid, "inline-settings", "main");
+  const settings = fs.doc(db, "syncs", key, "settings", "main");
   stops.push(
     fs.onSnapshot(
       settings,
@@ -252,7 +318,8 @@ export function syncNow() {
 
 async function push() {
   if (!current) return;
-  const { uid, s } = current;
+  const { key, s } = current;
+  const uid = key;
   const { fs, db } = s;
   try {
     const entries = await library.pending();
@@ -267,7 +334,7 @@ async function push() {
       for (const e of entries.slice(i, i + 400)) {
         const { dirty: _dirty, ...data } = e;
         // Huge collaborations: the first authors say enough.
-        batch.set(fs.doc(db, "users", uid, "inline-library", docId(e.arxivId)), { ...data, authors: data.authors.slice(0, 50) });
+        batch.set(fs.doc(db, "syncs", key, "library", docId(e.arxivId)), { ...data, authors: data.authors.slice(0, 50) });
       }
       await batch.commit();
       await library.uploaded(entries.slice(i, i + 400));
@@ -276,13 +343,13 @@ async function push() {
       const batch = fs.writeBatch(db);
       for (const r of reads.slice(0, 400)) {
         const { dirty: _dirty, ...data } = r;
-        batch.set(fs.doc(db, "users", uid, "inline-history", docId(r.arxivId)), JSON.parse(JSON.stringify(data)));
+        batch.set(fs.doc(db, "syncs", key, "history", docId(r.arxivId)), JSON.parse(JSON.stringify(data)));
       }
       await batch.commit();
       readsUploaded(reads.slice(0, 400));
     }
     if (pushSettings) {
-      await fs.setDoc(fs.doc(db, "users", uid, "inline-settings", "main"), { categories: categories(), at: catAt });
+      await fs.setDoc(fs.doc(db, "syncs", key, "settings", "main"), { categories: categories(), at: catAt });
       setSince(uid, "settings-pushed", catAt);
     }
     synced();
@@ -300,7 +367,8 @@ export function errorText(err: unknown): string {
     "auth/email-already-in-use": "An account with this email exists: sign in.",
     "auth/weak-password": "Use a password of at least 6 characters.",
     "auth/invalid-email": "That email address does not look right.",
-    "auth/operation-not-allowed": "Email sign-in is off in this Firebase project (Authentication → Sign-in method).",
+    "auth/operation-not-allowed": "Anonymous sign-in is off in this Firebase project (Authentication → Sign-in method → Anonymous).",
+    "auth/admin-restricted-operation": "Anonymous sign-in is off in this Firebase project (Authentication → Sign-in method → Anonymous).",
     "auth/network-request-failed": "No connection to Firebase.",
     "permission-denied": "Firestore refused: check the project's security rules (see README).",
   };

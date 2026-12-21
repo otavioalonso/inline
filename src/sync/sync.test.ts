@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseConfig } from "./sync";
+import { decodePairing, encodePairing, parseConfig } from "./sync";
 
 describe("parseConfig", () => {
   it("reads JSON", () => {
@@ -20,4 +20,17 @@ const firebaseConfig = {
     expect(c?.projectId).toBe("inline-1");
   });
   it("refuses other text", () => expect(parseConfig("hello")).toBeNull());
+});
+
+describe("pairing links", () => {
+  const config = { apiKey: "AIzaSyX", authDomain: "inline-1.firebaseapp.com", projectId: "inline-1", appId: "1:2:web:3" };
+  it("carries the key and config through a URL", () => {
+    const link = `https://inline-1.web.app/#pair=${encodePairing("k".repeat(24), config)}`;
+    expect(link).toMatch(/^[\w:/.#=-]+$/); // nothing to escape
+    expect(decodePairing(link)).toEqual({ key: "k".repeat(24), config });
+  });
+  it("refuses links without a pairing, or with a short key", () => {
+    expect(decodePairing("https://inline-1.web.app/")).toBeNull();
+    expect(decodePairing(`#pair=${encodePairing("short", config)}`)).toBeNull();
+  });
 });
