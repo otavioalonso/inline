@@ -176,6 +176,14 @@ under `syncs/`, apart from swipe's.
   in use are offered). The chips above the cards filter by tag (the address
   keeps it), and **BibTeX** fetches the shown papers' entries to download as
   a .bib or copy. Tags sync.
+- **Search.** The box above the cards (or free text in the toolbar's field)
+  searches INSPIRE: by author (`a Riess`, or `author: Riess`), by words
+  (`hubble tension cepheids`), by arXiv id, or in INSPIRE's own syntax
+  (`t median statistics and a Ratra`). Most relevant first, 25 at a time as
+  you scroll. Results are cards like the boxes': swipe or click to save or
+  dismiss; the card stays, marked "★ Saved" or "✕ Dismissed", and papers
+  already in your library show where they are. Only papers on arXiv are
+  listed. It works on the web version too (no server needed).
 - **References and Cited by** (sidebar). *Refs* lists the paper's whole
   bibliography as read from the PDF, each entry looked up as it scrolls into
   view (on arXiv, published but only on ADS, or not found), with **Show ↓**
@@ -415,3 +423,8 @@ entries taken from real papers, and the reference reader on the fixtures.
 - A panel opened before its lookup finishes starts at full height, and shrinks
   if the reference turns out not to be on arXiv. After a hover preview it opens
   at the right size.
+- Search finds what INSPIRE holds: thorough for cosmology, hep and gr-qc,
+  partial for astronomy at large. Undoing a save or dismiss of a paper that
+  was not in your library leaves it dismissed (the library has no "delete",
+  so a later sync cannot bring it back by mistake); dismissed papers are
+  forgotten after 60 days.

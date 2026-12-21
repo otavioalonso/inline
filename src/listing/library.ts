@@ -119,7 +119,8 @@ export async function put(paper: ListedPaper, folder: Folder) {
   const s = await store("readwrite");
   const old = await request<Entry | undefined>(s.get(paper.arxivId));
   const now = Date.now();
-  await request(s.put({ ...paper, folder, added: old?.added ?? now, changed: now, dirty: true }));
+  // (Keeping what the reader added: tags.)
+  await request(s.put({ ...old, ...paper, folder, added: old?.added ?? now, changed: now, dirty: true }));
   changed();
 }
 

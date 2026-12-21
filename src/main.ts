@@ -51,8 +51,8 @@ function onViewScroll() {
 
 let listing: ListingView | undefined;
 
-/** The home view: arXiv papers to triage, in a box. */
-function showListing(folder: View) {
+/** The home view: arXiv papers to triage, in a box; or search results. */
+function showListing(folder: View, query?: string) {
   view?.destroy();
   view = undefined;
   listing?.destroy();
@@ -60,17 +60,19 @@ function showListing(folder: View) {
   shownKey = location.search;
   document.body.classList.add("listing-mode");
   listing = new ListingView(folder, {
+    query,
     onOpen: (id) => openInput(id),
     onFolder: (f) => {
       history.pushState(null, "", `?list=${f}`);
       showListing(f);
     },
+    onSearch: (q) => search(q),
   });
   viewer.replaceChildren(listing.el);
   listing.el.focus({ preventScroll: true });
   sidebar.setView(undefined);
-  docName.replaceChildren("Papers");
-  document.title = "Papers · inline";
+  docName.replaceChildren(folder === "search" ? "Search" : "Papers");
+  document.title = folder === "search" ? `${query} · Search · inline` : "Papers · inline";
   void drawBackdrop("inline:papers", null);
 }
 
@@ -170,10 +172,21 @@ async function drawBackdrop(seed: string, shown: DocumentView | null) {
   if (view === (shown ?? undefined)) document.body.style.setProperty("--topo", `url(${url})`);
 }
 
+/** Search results (INSPIRE) for what was typed, as cards. */
+function search(query: string, push = true) {
+  if (push) {
+    savePosition();
+    history.pushState(null, "", `?${new URLSearchParams({ search: query })}`);
+  }
+  showListing("search", query);
+}
+
 function openInput(value: string, push = true, position?: Position) {
   value = value.trim();
   if (!value) return;
   const id = findArxivId(value) ?? (/^(\d{4}\.\d{4,5}|[a-z-]+(\.[A-Z]{2})?\/\d{7})(v\d+)?$/.test(value) ? value : null);
+  // Neither an arXiv id nor a link: words to search for.
+  if (!id && !/^(https?:|blob:|data:|\/)|\.pdf(\?|#|$)/i.test(value)) return search(value, push);
   const params = new URLSearchParams(id ? { arxiv: id } : { url: value });
   if (push) {
     savePosition();
@@ -196,8 +209,10 @@ function openFromLocation(position?: Position) {
   const arxiv = params.get("arxiv");
   const url = params.get("url");
   const folder = params.get("list");
+  const query = params.get("search");
   if (arxiv) openInput(arxiv, false, position);
   else if (url) openInput(url, false, position);
+  else if (query) search(query, false);
   else if (params.has("demo")) void show({ url: `${import.meta.env.BASE_URL}samples/demo.pdf` }, "demo.pdf", undefined, position);
   // Home: the papers to triage.
   else showListing(folder === "saved" || folder === "dismissed" || folder === "foryou" ? folder : "inbox");

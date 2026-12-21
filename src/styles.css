@@ -874,6 +874,24 @@ input::placeholder {
   color: var(--ink);
   font-size: 11px;
 }
+.card-in {
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+.card-in.in-saved {
+  background: var(--ink);
+  color: #fffdf8;
+}
+.card-actions .card-move.here {
+  opacity: 0.75;
+  cursor: default;
+}
+.card-actions .card-move.to-saved.here {
+  background: var(--ink);
+  color: #fffdf8;
+}
 .card-title {
   margin: 6px 0 4px;
   font-family: var(--serif);
@@ -1803,4 +1821,32 @@ input::placeholder {
   width: 130px;
   padding: 2px 10px;
   font-size: 12px;
+}
+
+/* Search (INSPIRE), above the cards: by author, words or arXiv id. */
+.listing-search {
+  display: flex;
+  gap: 6px;
+  max-width: 520px;
+  margin: 0 auto 10px;
+}
+.listing-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 12px;
+  border: 1px solid color-mix(in srgb, var(--text) 18%, transparent);
+  border-radius: 999px;
+  background: var(--glass);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+}
+.listing-search input:focus {
+  outline: none;
+  border-color: var(--ink);
+}
+.listing-search button {
+  padding: 4px 14px;
+  font-size: 13px;
+  background: var(--glass);
 }

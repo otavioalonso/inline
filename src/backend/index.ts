@@ -18,6 +18,8 @@ export interface Backend {
   citing(ids: string[], since: string): Promise<string[]>;
   /** Papers citing one, newest first, 25 a page. */
   citedBy(arxivId: string, page?: number): Promise<CitedBy>;
+  /** Search by author, keywords or arXiv id (INSPIRE), 25 a page. */
+  search(query: string, page?: number): Promise<{ total: number; papers: ListedPaper[] }>;
   pdfUrl(arxivId: string): string;
 }
 
@@ -43,6 +45,7 @@ function serverBackend(): Backend {
     papers: async (ids) => (ids.length ? (await get("papers", { ids: ids.join(",") })).json() : []),
     citing: async (ids, since) => (ids.length ? (await get("citing", { ids: ids.join(","), since })).json() : []),
     citedBy: async (arxivId, page = 0) => (await get("citedby", { arxiv: arxivId, page: String(page) })).json(),
+    search: async (q, page = 0) => (await get("search", { q, page: String(page) })).json(),
     pdfUrl: (arxivId) => `${base}api/arxiv/${arxivId}.pdf`,
   };
 }
@@ -86,6 +89,7 @@ function directBackend(): Backend {
     papers: (ids) => lookup.papers(ids),
     citing: (ids, since) => lookup.citing(ids, since),
     citedBy: (arxivId, page) => lookup.citedBy(arxivId, page),
+    search: (q, page) => lookup.search(q, page),
     bibtex: (arxivId) => lookup.bibtex(arxivId),
     pdfUrl: (arxivId) => (isFixture(arxivId) ? `${base}fixtures/${arxivId}.pdf` : `https://arxiv.org/pdf/${arxivId}`),
   };

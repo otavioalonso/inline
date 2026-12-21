@@ -387,16 +387,33 @@ export function createLookup(env: LookupEnv) {
   }
 
   async function inspireListing(query: string, size: number): Promise<ListedPaper[]> {
-    const url = `https://inspirehep.net/api/literature?sort=mostrecent&size=${size}&fields=${LISTING_FIELDS}&q=${encodeURIComponent(query)}`;
+    return (await inspireQuery(query, size, 0, "mostrecent")).papers.sort((a, b) => b.arxivId.localeCompare(a.arxivId));
+  }
+
+  /** INSPIRE records as listing entries (those on arXiv), and how many match in all. */
+  async function inspireQuery(query: string, size: number, page: number, sort: "mostrecent" | "mostrelevant") {
+    const url = `https://inspirehep.net/api/literature?sort=${sort}&size=${size}&page=${page + 1}&fields=${LISTING_FIELDS}&q=${encodeURIComponent(query)}`;
     return inspireQueue(async () => {
       const res = await env.fetch(url, { headers: { Accept: "application/json" } });
       if (!res.ok) throw new LookupError(`INSPIRE answered ${res.status}`);
-      const data = (await res.json()) as { hits: { hits: { metadata: InspireHit }[] } };
-      return data.hits.hits
-        .map((h) => listedFromInspire(h.metadata))
-        .filter((p): p is ListedPaper => p !== null)
-        .sort((a, b) => b.arxivId.localeCompare(a.arxivId));
+      const data = (await res.json()) as { hits: { total: number; hits: { metadata: InspireHit }[] } };
+      return {
+        total: data.hits.total,
+        papers: data.hits.hits.map((h) => listedFromInspire(h.metadata)).filter((p): p is ListedPaper => p !== null),
+      };
     });
+  }
+
+  /**
+   * Search: an arXiv id, INSPIRE's own syntax ("a Riess", "t hubble
+   * tension", "refersto:…"), or plain words; most relevant first, 25 a
+   * page. Only papers on arXiv come back (cards need an id).
+   */
+  async function search(text: string, page = 0): Promise<{ total: number; papers: ListedPaper[] }> {
+    const q = text.trim();
+    const id = /^(?:arxiv:)?(\d{4}\.\d{4,5}|[a-z-]+(?:\.[A-Z]{2})?\/\d{7})(?:v\d+)?$/i.exec(q)?.[1];
+    const query = id ? `arxiv:${id}` : /^author:\s*/i.test(q) ? `a ${q.replace(/^author:\s*/i, "")}` : q;
+    return inspireQuery(query, 25, page, "mostrelevant");
   }
 
   /**
@@ -506,7 +523,7 @@ export function createLookup(env: LookupEnv) {
     };
   }
 
-  return { resolve, paperInfo, bibtex, listing, papers, citing, citedBy };
+  return { resolve, paperInfo, bibtex, listing, papers, citing, citedBy, search };
 }
 
 export type Lookup = ReturnType<typeof createLookup>;

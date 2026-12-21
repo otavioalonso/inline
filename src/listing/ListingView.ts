@@ -5,7 +5,7 @@
 import { prefetchPdf } from "../viewer/pdfStore";
 import { div } from "../viewer/PageView";
 import { readingLog } from "../viewer/readingLog";
-import { allTags, categories, counts, forYou, list, move, onLibraryChange, refresh, setCategories, setTags, type Entry, type Folder } from "./library";
+import { allTags, categories, counts, forYou, get, list, move, onLibraryChange, put, refresh, setCategories, setTags, type Entry, type Folder } from "./library";
 import { backend } from "../backend";
 import { setTex } from "./tex";
 import { onSyncState, syncState, type SyncState } from "../sync/sync";
@@ -15,15 +15,20 @@ import { noteCounts, notesFor } from "../notes/notes";
 /**
  * What the listing shows: a folder, or "For you", the inbox ranked by what
  * the reader saved and read (a view of the inbox, not a folder: a paper
- * swiped there leaves both).
+ * swiped there leaves both). Or "search": INSPIRE's papers for a query,
+ * each saved or dismissed where it stands (the card stays, marked).
  */
-export type View = Folder | "foryou";
+export type View = Folder | "foryou" | "search";
 
 export interface ListingOptions {
   /** Opens a paper in the reader. */
   onOpen(arxivId: string): void;
   /** Shows another box (the URL follows). */
   onFolder(view: View): void;
+  /** Shows the search results for a query (the URL follows). */
+  onSearch(query: string): void;
+  /** The query, in the "search" view. */
+  query?: string;
 }
 
 const PAGE = 25;
@@ -40,12 +45,15 @@ const TARGETS: Record<View, [Folder, Folder]> = {
   foryou: ["dismissed", "saved"],
   saved: ["dismissed", "inbox"],
   dismissed: ["inbox", "saved"],
+  search: ["dismissed", "saved"],
 };
+/** Where a paper found by search already is, on its card. */
+const IN: Record<Folder, string> = { saved: "★ Saved", dismissed: "✕ Dismissed", inbox: "In the inbox" };
 const VERB: Record<Folder, string> = { saved: "Save", dismissed: "Dismiss", inbox: "To inbox" };
 const DONE: Record<Folder, string> = { saved: "Saved", dismissed: "Dismissed", inbox: "Back in the inbox" };
 
 /** Scroll positions per folder, kept while the page lives (Back from a paper). */
-const scrollMemory = new Map<View, number>();
+const scrollMemory = new Map<string, number>();
 
 export class ListingView {
   readonly el = div("listing");
@@ -77,6 +85,12 @@ export class ListingView {
   private offInstall: () => void;
   private installChip = document.createElement("button");
   private syncChip = document.createElement("button");
+  private searchForm = document.createElement("form");
+  /** Search: the library's folder of each paper found (none if not in it). */
+  private inLibrary = new Map<string, Folder>();
+  private searchTotal = 0;
+  private searchPages = 0;
+  private searching?: Promise<void>;
 
   constructor(
     private folder: View,
@@ -89,7 +103,7 @@ export class ListingView {
     menu.title = "Contents, history and sync";
     menu.textContent = "☰";
     this.bar.append(menu, this.tabs);
-    this.head.append(this.status, this.tagBar);
+    this.head.append(this.searchBox(), this.status, this.tagBar);
     // Back to the top, once a screen or so down.
     this.toTop.type = "button";
     this.toTop.className = "to-top";
@@ -104,7 +118,7 @@ export class ListingView {
     this.el.addEventListener(
       "scroll",
       () => {
-        scrollMemory.set(this.folder, this.el.scrollTop);
+        scrollMemory.set(this.memoryKey, this.el.scrollTop);
         this.toTop.hidden = this.el.scrollTop < this.el.clientHeight * 0.8;
         // The toolbar scrolls away; the bar of boxes stays.
         document.body.classList.toggle("toolbar-away", this.el.scrollTop > 60);
@@ -113,6 +127,7 @@ export class ListingView {
     );
     this.offChange = onLibraryChange(() => {
       void this.renderTabs();
+      if (this.folder === "search") return;
       if (this.folder === "saved") void this.renderTagBar();
       // Moves made elsewhere (another device, through sync): reconcile.
       clearTimeout(this.reconcileTimer);
@@ -136,8 +151,76 @@ export class ListingView {
     clearTimeout(this.toastTimer);
   }
 
+  private get memoryKey() {
+    return this.folder === "search" ? `search:${this.opts.query}` : this.folder;
+  }
+
+  /** "Search INSPIRE": by author, words or arXiv id; the results are cards like the boxes'. */
+  private searchBox() {
+    const f = this.searchForm;
+    f.className = "listing-search";
+    f.setAttribute("role", "search");
+    const input = document.createElement("input");
+    input.type = "search";
+    input.name = "q";
+    input.placeholder = "Search: author, words, arXiv id";
+    input.title = "Searches INSPIRE: “a Riess”, “hubble tension cepheids”, “2112.04510”, or INSPIRE's own syntax (“t median statistics and a Ratra”)";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.value = this.folder === "search" ? (this.opts.query ?? "") : "";
+    input.addEventListener("keydown", (k) => k.stopPropagation());
+    const go = document.createElement("button");
+    go.type = "submit";
+    go.textContent = "Search";
+    f.append(input, go);
+    f.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      const q = input.value.trim();
+      if (q) this.opts.onSearch(q);
+    });
+    return f;
+  }
+
+  /** Search: the next page of results (25), marked with where each is in the library. */
+  private searchMore(): Promise<void> {
+    this.searching ??= (async () => {
+      const q = this.opts.query ?? "";
+      this.setStatus(this.searchPages ? "Loading more…" : `Searching INSPIRE for “${q}”…`);
+      try {
+        const { total, papers } = await backend.search(q, this.searchPages);
+        if (this.destroyed) return;
+        this.searchTotal = total;
+        this.searchPages++;
+        const known = await Promise.all(papers.map((p) => get(p.arxivId)));
+        const seen = new Set(this.entries.map((e) => e.arxivId));
+        papers.forEach((p, i) => {
+          const entry = known[i];
+          if (entry) this.inLibrary.set(p.arxivId, entry.folder);
+          if (!seen.has(p.arxivId)) this.entries.push(entry ? { ...entry, ...p, tags: entry.tags } : { ...p, folder: "inbox", added: 0, changed: 0 });
+        });
+        this.setStatus(
+          total ? `${total.toLocaleString()} result${total > 1 ? "s" : ""} for “${q}” · most relevant first · swipe right to save, left to dismiss` : `Nothing on INSPIRE for “${q}”.`,
+        );
+      } catch (err) {
+        this.setStatus(`Could not search INSPIRE: ${err instanceof Error ? err.message : err}`);
+        this.searchTotal = 0;
+      }
+    })().finally(() => {
+      this.searching = undefined;
+      if (!this.destroyed) this.renderMore();
+    });
+    return this.searching;
+  }
+
   private async load() {
     await this.renderTabs();
+    if (this.folder === "search") {
+      this.cards.replaceChildren();
+      this.shown = 0;
+      await this.searchMore();
+      if (!this.destroyed) this.el.scrollTop = scrollMemory.get(this.memoryKey) ?? 0;
+      return;
+    }
     this.entries = await this.entriesOf(this.folder);
     if (this.destroyed) return;
     // (For you's count, now with today's citations.)
@@ -145,7 +228,7 @@ export class ListingView {
     this.cards.replaceChildren();
     this.shown = 0;
     this.renderMore();
-    this.el.scrollTop = scrollMemory.get(this.folder) ?? 0;
+    this.el.scrollTop = scrollMemory.get(this.memoryKey) ?? 0;
     if (this.folder === "inbox" || this.folder === "foryou") void this.checkArxiv(false);
     else this.setStatus(this.entries.length ? "" : this.folder === "saved" ? (this.tagFilter ? "No saved paper has this tag." : "Swipe a paper right to save it.") : "Nothing dismissed.");
     if (this.folder === "saved") void this.renderTagBar();
@@ -154,6 +237,7 @@ export class ListingView {
   /** A box's papers, in order: "For you" ranked, keeping why; Saved by tag, if one is picked. */
   private async entriesOf(view: View): Promise<Entry[]> {
     if (view === "saved" && this.tagFilter) return (await list("saved")).filter((e) => e.tags?.includes(this.tagFilter!));
+    if (view === "search") return this.entries;
     if (view !== "foryou") return list(view);
     const ranked = await forYou();
     this.reasons = new Map(ranked.map((r) => [r.entry.arxivId, r.reasons]));
@@ -184,7 +268,7 @@ export class ListingView {
         for (const e of fresh.reverse()) this.cards.prepend(this.card(e));
         this.shown += fresh.length;
       }
-      const forYouEmpty = (await list("saved")).length || (await import("../viewer/readingLog")).readingLog().length
+      const forYouEmpty = (await list("saved")).length || readingLog().length
         ? "Nothing new close to your papers today: the Inbox has everything."
         : "Save or read a few papers: For you then ranks new ones by what you like.";
       this.setStatus(
@@ -275,7 +359,7 @@ export class ListingView {
 
   /** A card's tags: chips to remove (in Saved), and "+ tag" with the tags in use offered. */
   private tagsRow(e: Entry): HTMLElement | null {
-    const editable = this.folder === "saved";
+    const editable = this.folder === "saved" || (this.folder === "search" && this.inLibrary.get(e.arxivId) === "saved");
     if (!editable && !e.tags?.length) return null;
     const row = div("card-tags");
     const render = (tags: string[]) => {
@@ -342,6 +426,7 @@ export class ListingView {
 
   /** Drops cards of papers that left this folder (moved on another device). */
   private async reconcile() {
+    if (this.folder === "search") return;
     // ("For you" is the inbox: papers that left the inbox leave it.)
     const here = new Set((await list(this.folder === "foryou" ? "inbox" : this.folder)).map((e) => e.arxivId));
     if (this.destroyed) return;
@@ -409,7 +494,7 @@ export class ListingView {
     // "For you" counts from what is known here (no network on each move).
     const [n, ranked] = await Promise.all([counts(), forYou(false)]);
     if (this.destroyed) return;
-    const count: Record<View, number> = { ...n, foryou: ranked.length };
+    const count: Record<string, number> = { ...n, foryou: ranked.length };
     this.tabs.replaceChildren(
       ...VIEWS.map(({ view, label, short, title }) => {
         const b = document.createElement("button");
@@ -429,7 +514,11 @@ export class ListingView {
   }
 
   private renderMore() {
-    if (this.shown >= this.entries.length) return void (this.more.hidden = true);
+    if (this.shown >= this.entries.length) {
+      // Search: INSPIRE has more pages.
+      if (this.folder === "search" && this.searchPages * PAGE < this.searchTotal) return void this.searchMore();
+      return void (this.more.hidden = true);
+    }
     this.more.hidden = false;
     const next = this.entries.slice(this.shown, this.shown + PAGE);
     this.cards.append(...next.map((e) => this.card(e)));
@@ -460,6 +549,13 @@ export class ListingView {
     ]
       .filter(Boolean)
       .join(" · ");
+    const where = this.folder === "search" ? this.inLibrary.get(e.arxivId) : undefined;
+    if (where) {
+      const badge = document.createElement("span");
+      badge.className = `card-in in-${where}`;
+      badge.textContent = IN[where];
+      meta.append(badge);
+    }
     if (this.opened.has(e.arxivId)) {
       const seen = document.createElement("span");
       seen.className = "card-seen";
@@ -546,12 +642,16 @@ export class ListingView {
     abs.target = "_blank";
     abs.rel = "noopener";
     abs.textContent = "abs ↗";
-    actions.append(
-      btn("Read", "card-read", "Read it here, citations inline (o)", () => this.opts.onOpen(e.arxivId)),
-      btn(`← ${VERB[left]}`, `card-move to-${left}`, `${VERB[left]} (d or ←)`, () => void this.send(wrap, e, left, -1)),
-      btn(`${VERB[right]} →`, `card-move to-${right}`, `${VERB[right]} (s or →)`, () => void this.send(wrap, e, right, 1)),
-      abs,
-    );
+    const moveLeft = btn(`← ${VERB[left]}`, `card-move to-${left}`, `${VERB[left]} (d or ←)`, () => void this.send(wrap, e, left, -1));
+    const moveRight = btn(`${VERB[right]} →`, `card-move to-${right}`, `${VERB[right]} (s or →)`, () => void this.send(wrap, e, right, 1));
+    // Search: the folder the paper is in already, marked (not offered).
+    for (const [b, to] of [[moveLeft, left], [moveRight, right]] as const) {
+      if (where !== to) continue;
+      b.disabled = true;
+      b.classList.add("here");
+      b.textContent = IN[to];
+    }
+    actions.append(btn("Read", "card-read", "Read it here, citations inline (o)", () => this.opts.onOpen(e.arxivId)), moveLeft, moveRight, abs);
     parts.push(actions);
     card.append(...parts);
     card.addEventListener("focus", () => (this.focused = this.indexOf(wrap)));
@@ -611,6 +711,7 @@ export class ListingView {
 
   /** Flies a card out to one side, moves its paper, and closes the gap. */
   private async send(wrap: HTMLElement, e: Entry, to: Folder, side: -1 | 1) {
+    if (this.folder === "search") return this.mark(wrap, e, to, side);
     const card = wrap.querySelector<HTMLElement>(".card")!;
     const focusNext = wrap.contains(document.activeElement);
     const index = this.indexOf(wrap);
@@ -628,6 +729,25 @@ export class ListingView {
       if (this.shown < PAGE) this.renderMore();
     }, 200);
     if (from) this.showToast(`${DONE[to]}: ${e.title.replace(/\$/g, "")}`, { arxivId: e.arxivId, from });
+  }
+
+  /** Search: puts the paper in a folder; its card stays, marked, and springs back. */
+  private async mark(wrap: HTMLElement, e: Entry, to: Folder, side: -1 | 1) {
+    const from = this.inLibrary.get(e.arxivId);
+    const card = wrap.querySelector<HTMLElement>(".card")!;
+    if (from === to) return void (card.style.transform = "");
+    const focus = wrap.contains(document.activeElement);
+    card.style.transform = `translateX(${side * 40}px)`;
+    if (from) await move(e.arxivId, to);
+    else await put(e, to);
+    this.inLibrary.set(e.arxivId, to);
+    e.folder = to;
+    if (this.destroyed) return;
+    const fresh = this.card(e);
+    wrap.replaceWith(fresh);
+    if (focus) fresh.querySelector<HTMLElement>(".card")!.focus({ preventScroll: true });
+    // Undo: back where it was; a paper new to the library has no "before", so out of the way.
+    this.showToast(`${DONE[to]}: ${e.title.replace(/\$/g, "")}`, { arxivId: e.arxivId, from: from ?? (to === "dismissed" ? "inbox" : "dismissed") });
   }
 
   private showToast(text: string, undo: { arxivId: string; from: Folder }) {
@@ -650,7 +770,12 @@ export class ListingView {
     this.undo = undefined;
     this.toast.hidden = true;
     await move(u.arxivId, u.from);
-    if (u.from === this.folder) {
+    if (this.folder === "search") {
+      this.inLibrary.set(u.arxivId, u.from);
+      const wrap = this.cardEls().find((w) => w.dataset.id === u.arxivId);
+      const e = this.entries.find((x) => x.arxivId === u.arxivId);
+      if (wrap && e) wrap.replaceWith(this.card({ ...e, folder: u.from }));
+    } else if (u.from === this.folder) {
       this.entries = await list(this.folder);
       this.cards.replaceChildren();
       this.shown = 0;
