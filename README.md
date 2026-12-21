@@ -93,7 +93,11 @@ free Spark plan: no Cloud Functions.
    ```
 
    ```bash
-   cd firebase && npx firebase-tools login && npx firebase-tools use --add
+   npx firebase-tools login
+   ```
+
+   ```bash
+   npx firebase-tools use --add
    ```
 
    ```bash
@@ -121,7 +125,7 @@ wins between devices.
 **Sharing swipe's project** (react-papers): its hosting site serves swipe, so
 create a second site, `npx firebase-tools hosting:sites:create inline-<you>`,
 add `"site": "inline-<you>"` to the `hosting` block of
-`firebase/firebase.json`, and deploy with `--only hosting`. Do not deploy
+`firebase.json`, and deploy with `--only hosting`. Do not deploy
 `firestore.rules` over swipe's: add its `match /syncs/{key}/…` block to
 swipe's rules instead, and enable Anonymous sign-in. Inline's data stays
 under `syncs/`, apart from swipe's.
